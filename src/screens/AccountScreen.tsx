@@ -593,109 +593,121 @@ export function AccountScreen() {
             </TouchableOpacity>
           </View>
 
-          {employees.map((emp) => {
-            const u = userById.get(emp.userId);
-            const isLocked = emp.status === 'locked';
-            const isSelf = emp.userId === session.user.id;
-            return (
-              <View key={emp.id} style={styles.empRow}>
-                <View style={styles.rowBetween}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.empName}>
-                      {emp.employeeCode} • {emp.fullName}
-                    </Text>
-                    <Text style={styles.empSub}>
-                      @{u?.username ?? '...'} • {emp.position} •{' '}
-                      {isLocked ? 'ĐÃ KHÓA' : 'Hoạt động'}
-                      {emp.isSeasonal ? ' • THỜI VỤ' : ''}
-                    </Text>
-                  </View>
-                  <RoleBadge role={emp.role} />
-                </View>
+          <View style={styles.empListScrollBox}>
+            <ScrollView
+              style={styles.empListScrollInner}
+              nestedScrollEnabled
+              showsVerticalScrollIndicator
+              persistentScrollbar
+            >
+              {employees.map((emp) => {
+                const u = userById.get(emp.userId);
+                const isLocked = emp.status === 'locked';
+                const isSelf = emp.userId === session.user.id;
+                return (
+                  <View key={emp.id} style={styles.empRow}>
+                    <View style={styles.rowBetween}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.empName}>
+                          {emp.employeeCode} • {emp.fullName}
+                        </Text>
+                        <Text style={styles.empSub}>
+                          @{u?.username ?? '...'} • {emp.position} •{' '}
+                          {isLocked ? 'ĐÃ KHÓA' : 'Hoạt động'}
+                          {emp.isSeasonal ? ' • THỜI VỤ' : ''}
+                        </Text>
+                      </View>
+                      <RoleBadge role={emp.role} />
+                    </View>
 
-                {/* Seasonal Employee Toggle Switch */}
-                <View style={styles.seasonalToggleRow}>
-                  <Text style={styles.seasonalToggleLabel}>Nhân viên thời vụ</Text>
-                  <Switch
-                    value={Boolean(emp.isSeasonal)}
-                    onValueChange={(val) =>
-                      void setEmployeeSeasonal({
-                        actor: session,
-                        employee: emp,
-                        isSeasonal: val,
-                      })
-                    }
-                    trackColor={{ true: COLORS.purple }}
-                  />
-                </View>
-
-                <View style={styles.empActions}>
-                  {isSelf ? (
-                    <TouchableOpacity style={styles.miniAction} onPress={openOwnProfileEdit}>
-                      <Text style={styles.miniActionText}>Sửa thông tin của tôi</Text>
-                    </TouchableOpacity>
-                  ) : (
-                    <>
-                      <TouchableOpacity
-                        style={styles.miniAction}
-                        onPress={() => {
-                          setRoleEditEmp(emp);
-                          setRoleEditVal(emp.role);
-                        }}
-                      >
-                        <Text style={styles.miniActionText}>Đổi quyền</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.miniAction}
-                        onPress={() => {
-                          setResetEmp(emp);
-                          setResetPwVal('123456');
-                        }}
-                      >
-                        <Text style={styles.miniActionText}>Đặt lại MK</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.miniAction}
-                        onPress={() => handleIssueQrForEmployee(emp)}
-                      >
-                        <Text style={styles.miniActionText}>Cấp QR</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[
-                          styles.miniAction,
-                          { backgroundColor: isLocked ? COLORS.successBg : COLORS.warningBg },
-                        ]}
-                        onPress={() =>
-                          setEmployeeStatus({
+                    {/* Seasonal Employee Toggle Switch (works for both employees & managers!) */}
+                    <View style={styles.seasonalToggleRow}>
+                      <Text style={styles.seasonalToggleLabel}>Nhân viên thời vụ</Text>
+                      <Switch
+                        value={Boolean(emp.isSeasonal)}
+                        onValueChange={async (val) => {
+                          await setEmployeeSeasonal({
                             actor: session,
                             employee: emp,
-                            status: isLocked ? 'active' : 'locked',
-                          })
-                        }
-                      >
-                        <Text
-                          style={[
-                            styles.miniActionText,
-                            { color: isLocked ? COLORS.successText : COLORS.warningText },
-                          ]}
-                        >
-                          {isLocked ? 'Mở khóa' : 'Khóa TK'}
-                        </Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[styles.miniAction, { backgroundColor: COLORS.dangerBg }]}
-                        onPress={() => handleDeleteEmployee(emp)}
-                      >
-                        <Text style={[styles.miniActionText, { color: COLORS.dangerText }]}>
-                          Xóa TK
-                        </Text>
-                      </TouchableOpacity>
-                    </>
-                  )}
-                </View>
-              </View>
-            );
-          })}
+                            isSeasonal: val,
+                          });
+                          if (isSelf) {
+                            await reloadSession();
+                          }
+                        }}
+                        trackColor={{ true: COLORS.purple }}
+                      />
+                    </View>
+
+                    <View style={styles.empActions}>
+                      {isSelf ? (
+                        <TouchableOpacity style={styles.miniAction} onPress={openOwnProfileEdit}>
+                          <Text style={styles.miniActionText}>Sửa thông tin của tôi</Text>
+                        </TouchableOpacity>
+                      ) : (
+                        <>
+                          <TouchableOpacity
+                            style={styles.miniAction}
+                            onPress={() => {
+                              setRoleEditEmp(emp);
+                              setRoleEditVal(emp.role);
+                            }}
+                          >
+                            <Text style={styles.miniActionText}>Đổi quyền</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.miniAction}
+                            onPress={() => {
+                              setResetEmp(emp);
+                              setResetPwVal('123456');
+                            }}
+                          >
+                            <Text style={styles.miniActionText}>Đặt lại MK</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.miniAction}
+                            onPress={() => handleIssueQrForEmployee(emp)}
+                          >
+                            <Text style={styles.miniActionText}>Cấp QR</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[
+                              styles.miniAction,
+                              { backgroundColor: isLocked ? COLORS.successBg : COLORS.warningBg },
+                            ]}
+                            onPress={() =>
+                              setEmployeeStatus({
+                                actor: session,
+                                employee: emp,
+                                status: isLocked ? 'active' : 'locked',
+                              })
+                            }
+                          >
+                            <Text
+                              style={[
+                                styles.miniActionText,
+                                { color: isLocked ? COLORS.successText : COLORS.warningText },
+                              ]}
+                            >
+                              {isLocked ? 'Mở khóa' : 'Khóa TK'}
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.miniAction, { backgroundColor: COLORS.dangerBg }]}
+                            onPress={() => handleDeleteEmployee(emp)}
+                          >
+                            <Text style={[styles.miniActionText, { color: COLORS.dangerText }]}>
+                              Xóa TK
+                            </Text>
+                          </TouchableOpacity>
+                        </>
+                      )}
+                    </View>
+                  </View>
+                );
+              })}
+            </ScrollView>
+          </View>
         </View>
       ) : null}
 
@@ -1399,5 +1411,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
+  },
+  empListScrollBox: {
+    marginTop: 10,
+    maxHeight: 460,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    backgroundColor: COLORS.bg,
+    paddingHorizontal: 10,
+    overflow: 'hidden',
+  },
+  empListScrollInner: {
+    maxHeight: 448,
   },
 });

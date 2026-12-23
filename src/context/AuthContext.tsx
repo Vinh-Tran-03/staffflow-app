@@ -13,6 +13,10 @@ import {
   refreshSession,
 } from '../services/authService';
 import {
+  loginWithFace,
+  loginWithFingerprint,
+} from '../services/biometricService';
+import {
   DbSyncControlDoc,
   subscribeDbSyncControl,
 } from '../services/dbAdminService';
@@ -25,6 +29,8 @@ interface AuthContextValue {
   dbSyncControl: DbSyncControlDoc | null;
   signIn: (username: string, password: string) => Promise<void>;
   signInWithQr: (token: string) => Promise<void>;
+  signInWithFace: (imageUri: string, usernameHint?: string) => Promise<{ similarity: number }>;
+  signInWithFingerprint: () => Promise<void>;
   signOut: () => Promise<void>;
   reloadSession: () => Promise<void>;
 }
@@ -97,6 +103,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSession(newSession);
   }, []);
 
+  const signInWithFace = useCallback(async (imageUri: string, usernameHint?: string) => {
+    const { session: newSession, similarity } = await loginWithFace(imageUri, usernameHint);
+    setFirebaseReady(true);
+    setFirebaseError(null);
+    setSession(newSession);
+    return { similarity };
+  }, []);
+
+  const signInWithFingerprint = useCallback(async () => {
+    const newSession = await loginWithFingerprint();
+    setFirebaseReady(true);
+    setFirebaseError(null);
+    setSession(newSession);
+  }, []);
+
   const signOut = useCallback(async () => {
     setSession(null);
   }, []);
@@ -121,6 +142,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         dbSyncControl,
         signIn,
         signInWithQr,
+        signInWithFace,
+        signInWithFingerprint,
         signOut,
         reloadSession,
       }}

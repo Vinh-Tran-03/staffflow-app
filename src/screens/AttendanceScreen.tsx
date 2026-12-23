@@ -40,6 +40,7 @@ import {
 import { subscribeEmployees } from '../services/authService';
 import { COLORS, SHADOWS } from '../theme/colors';
 import { AttendanceStatusBadge } from '../components/StatusBadge';
+import { FaceIdScannerModal } from '../components/FaceIdScannerModal';
 import {
   formatDisplayDate,
   formatMinutesToHours,
@@ -90,6 +91,11 @@ export function AttendanceScreen({ selectedDate, onChangeDate }: Props) {
     rec: AttendanceRecord;
     action: 'in' | 'out';
   } | null>(null);
+  const [faceScanMode, setFaceScanMode] = useState<
+    | null
+    | { kind: 'enroll' }
+    | { kind: 'punch'; rec: AttendanceRecord; action: 'in' | 'out' }
+  >(null);
 
   const selectedMonth = selectedDate.slice(0, 7);
 
@@ -160,38 +166,8 @@ export function AttendanceScreen({ selectedDate, onChangeDate }: Props) {
     setMonthRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
   };
 
-  const captureFrontFaceUri = async (): Promise<string | null> => {
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) {
-      showAlert('Cần quyền Camera', 'Vui lòng cấp quyền camera để xác thực khuôn mặt FaceNet512.');
-      return null;
-    }
-    const res = await ImagePicker.launchCameraAsync({
-      mediaTypes: ['images'],
-      cameraType: ImagePicker.CameraType.front,
-      allowsEditing: false,
-      quality: 0.75,
-    });
-    if (res.canceled || !res.assets[0]) return null;
-    return res.assets[0].uri;
-  };
-
-  const handleEnrollFace = async () => {
-    if (!session) return;
-    setBioBusy(true);
-    try {
-      const uri = await captureFrontFaceUri();
-      if (!uri) return;
-      await enrollEmployeeFace(session, uri);
-      showAlert(
-        'Đăng ký khuôn mặt thành công',
-        'Đã trích xuất vector khuôn mặt 512 chiều (FaceNet512) và lưu vào hệ thống.'
-      );
-    } catch (err: unknown) {
-      showAlert('Lỗi đăng ký khuôn mặt', err instanceof Error ? err.message : 'Thất bại');
-    } finally {
-      setBioBusy(false);
-    }
+  const handleEnrollFace = () => {
+    setFaceScanMode({ kind: 'enroll' });
   };
 
   const handleEnrollFingerprint = async () => {
@@ -215,38 +191,31 @@ export function AttendanceScreen({ selectedDate, onChangeDate }: Props) {
   ) => {
     if (!session || !punchModal) return;
     const { rec, action } = punchModal;
+
+    if (method === 'facenet512') {
+      setPunchModal(null);
+      setFaceScanMode({ kind: 'punch', rec, action });
+      return;
+    }
+
     setBioBusy(true);
     setBusyId(rec.id);
     try {
-      let score: number | null = null;
-      if (method === 'facenet512') {
-        const uri = await captureFrontFaceUri();
-        if (!uri) return;
-        const verifyRes = await verifyEmployeeFace(session.employee.id, uri);
-        if (!verifyRes.matched) {
-          showAlert('Xác thực khuôn mặt thất bại', verifyRes.message);
-          return;
-        }
-        score = verifyRes.similarity;
-      } else {
-        const verifyRes = await verifyEmployeeFingerprint(session.employee.id);
-        if (!verifyRes.matched) {
-          showAlert('Xác thực vân tay thất bại', verifyRes.message);
-          return;
-        }
+      const verifyRes = await verifyEmployeeFingerprint(session.employee.id);
+      if (!verifyRes.matched) {
+        showAlert('Xác thực vân tay thất bại', verifyRes.message);
+        return;
       }
 
       const updated =
         action === 'in'
-          ? await checkInShift(rec, session, { method, score })
-          : await checkOutShift(rec, session, { method, score });
+          ? await checkInShift(rec, session, { method: 'fingerprint', score: null })
+          : await checkOutShift(rec, session, { method: 'fingerprint', score: null });
       applyOptimisticRecord(updated);
       setPunchModal(null);
       showAlert(
         action === 'in' ? 'Chấm công vào ca thành công' : 'Chấm công ra ca thành công',
-        method === 'facenet512'
-          ? `Đã xác thực khuôn mặt FaceNet512 (${score ? `${Math.round(score * 100)}%` : 'OK'}).`
-          : 'Đã xác thực vân tay trùng khớp hệ thống.'
+        'Đã xác thực vân tay trùng khớp hệ thống.'
       );
     } catch (err: unknown) {
       showAlert(
@@ -788,6 +757,52 @@ export function AttendanceScreen({ selectedDate, onChangeDate }: Props) {
           </View>
         </View>
       </Modal>
+
+      <FaceIdScannerModal
+        visible={Boolean(faceScanMode)}
+        title={
+          faceScanMode?.kind === 'enroll'
+            ? 'Đăng ký khuôn mặt Face ID'
+            : faceScanMode?.action === 'in'
+            ? 'Face ID • Chấm công VÀO CA'
+            : 'Face ID • Chấm công RA CA'
+        }
+        subtitle={
+          faceScanMode?.kind === 'enroll'
+            ? 'Đưa khuôn mặt vào vòng tròn TrueDepth để lưu vector FaceNet512'
+            : 'Nhìn thẳng vào camera để đối chiếu dữ liệu FaceNet512'
+        }
+        actionLabel={
+          faceScanMode?.kind === 'enroll' ? 'Quét & Lưu khuôn mặt' : 'Quét khuôn mặt chấm công'
+        }
+        onCapture={async (uri) => {
+          if (!faceScanMode) return { ok: false, message: 'Chưa chọn thao tác.' };
+          if (faceScanMode.kind === 'enroll') {
+            await enrollEmployeeFace(session, uri);
+            return {
+              ok: true,
+              message: 'Đã lưu vector khuôn mặt 512 chiều (FaceNet512) vào hệ thống!',
+            };
+          }
+          const verifyRes = await verifyEmployeeFace(session.employee.id, uri);
+          if (!verifyRes.matched) {
+            return { ok: false, message: verifyRes.message };
+          }
+          const updated =
+            faceScanMode.action === 'in'
+              ? await checkInShift(faceScanMode.rec, session, {
+                  method: 'facenet512',
+                  score: verifyRes.similarity,
+                })
+              : await checkOutShift(faceScanMode.rec, session, {
+                  method: 'facenet512',
+                  score: verifyRes.similarity,
+                });
+          applyOptimisticRecord(updated);
+          return { ok: true, message: verifyRes.message };
+        }}
+        onClose={() => setFaceScanMode(null)}
+      />
     </ScrollView>
   );
 }

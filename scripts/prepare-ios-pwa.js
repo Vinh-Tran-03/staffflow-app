@@ -105,6 +105,13 @@ const iosHeadTags = `
     <meta name="theme-color" content="#1D4ED8" />
     <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
+    <style>
+      * { scrollbar-width: thin; scrollbar-color: #94A3B8 #F1F5F9; }
+      ::-webkit-scrollbar { width: 8px; height: 8px; }
+      ::-webkit-scrollbar-track { background: #F1F5F9; border-radius: 999px; }
+      ::-webkit-scrollbar-thumb { background: #94A3B8; border-radius: 999px; }
+      ::-webkit-scrollbar-thumb:hover { background: #64748B; }
+    </style>
 `;
 
 html = html.replace('</head>', `${iosHeadTags}</head>`);

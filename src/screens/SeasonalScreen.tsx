@@ -58,6 +58,7 @@ export function SeasonalScreen({ selectedDate, onChangeDate }: Props) {
   const isManager = session?.user.role === 'manager';
 
   const [mode, setMode] = useState<'day' | 'week'>('day');
+  const [managerTab, setManagerTab] = useState<'manage' | 'register'>('manage');
   const [registrations, setRegistrations] = useState<SeasonalRegistration[]>([]);
   const [editRequests, setEditRequests] = useState<SeasonalEditRequest[]>([]);
   const [employees, setEmployees] = useState<EmployeeProfile[]>([]);
@@ -227,7 +228,9 @@ export function SeasonalScreen({ selectedDate, onChangeDate }: Props) {
   };
 
   // ==================== MANAGER VIEW ====================
-  if (isManager) {
+  const canManagerSelfRegister = isManager && Boolean(session.employee.isSeasonal);
+
+  if (isManager && (!canManagerSelfRegister || managerTab === 'manage')) {
     const seasonalStaff = employees.filter((e) => e.isSeasonal);
     const weekSet = new Set(weekDates);
     const visibleRegs =
@@ -238,6 +241,27 @@ export function SeasonalScreen({ selectedDate, onChangeDate }: Props) {
 
     return (
       <ScrollView style={styles.root} contentContainerStyle={styles.content}>
+        {canManagerSelfRegister ? (
+          <View style={[styles.modeSwitch, { marginTop: 0, marginBottom: 12 }]}>
+            <TouchableOpacity
+              style={[styles.modeBtn, managerTab === 'manage' && styles.modeBtnActive]}
+              onPress={() => setManagerTab('manage')}
+            >
+              <Text style={[styles.modeText, managerTab === 'manage' && styles.modeTextActive]}>
+                Quản lý NV thời vụ
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.modeBtn, managerTab === 'register' && styles.modeBtnActive]}
+              onPress={() => setManagerTab('register')}
+            >
+              <Text style={[styles.modeText, managerTab === 'register' && styles.modeTextActive]}>
+                Đăng ký lịch của tôi
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         <View style={styles.card}>
           <Text style={styles.title}>Quản lý Nhân viên thời vụ ({seasonalStaff.length})</Text>
           <Text style={styles.subtitle}>
@@ -528,6 +552,27 @@ export function SeasonalScreen({ selectedDate, onChangeDate }: Props) {
   // ==================== SEASONAL EMPLOYEE VIEW ====================
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
+      {canManagerSelfRegister ? (
+        <View style={[styles.modeSwitch, { marginTop: 0, marginBottom: 12 }]}>
+          <TouchableOpacity
+            style={[styles.modeBtn, managerTab === 'manage' && styles.modeBtnActive]}
+            onPress={() => setManagerTab('manage')}
+          >
+            <Text style={[styles.modeText, managerTab === 'manage' && styles.modeTextActive]}>
+              Quản lý NV thời vụ
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.modeBtn, managerTab === 'register' && styles.modeBtnActive]}
+            onPress={() => setManagerTab('register')}
+          >
+            <Text style={[styles.modeText, managerTab === 'register' && styles.modeTextActive]}>
+              Đăng ký lịch của tôi
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       <View style={styles.card}>
         <Text style={styles.title}>Đăng ký lịch làm việc (Thời vụ)</Text>
         <Text style={styles.subtitle}>

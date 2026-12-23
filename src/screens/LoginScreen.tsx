@@ -13,17 +13,19 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useAuth } from '../context/AuthContext';
+import { FaceIdScannerModal } from '../components/FaceIdScannerModal';
 import { COLORS, SHADOWS } from '../theme/colors';
 import { getActiveProjectId } from '../config/firebase';
 
 export function LoginScreen() {
-  const { signIn, signInWithQr, firebaseError } = useAuth();
+  const { signIn, signInWithQr, signInWithFace, signInWithFingerprint, firebaseError } = useAuth();
   const [mode, setMode] = useState<'password' | 'qr'>('password');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [qrToken, setQrToken] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [faceModalOpen, setFaceModalOpen] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,6 +50,18 @@ export function LoginScreen() {
       await signInWithQr(token);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Mã QR không hợp lệ.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleFingerprintLogin = async () => {
+    setError(null);
+    setSubmitting(true);
+    try {
+      await signInWithFingerprint();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Đăng nhập bằng vân tay thất bại.');
     } finally {
       setSubmitting(false);
     }
@@ -277,12 +291,64 @@ export function LoginScreen() {
               </TouchableOpacity>
             </View>
           )}
+
+          {/* Quick Biometric Login (Face ID FaceNet512 & Fingerprint) */}
+          <View style={styles.bioDividerRow}>
+            <View style={styles.bioDividerLine} />
+            <Text style={styles.bioDividerText}>Hoặc đăng nhập sinh trắc học</Text>
+            <View style={styles.bioDividerLine} />
+          </View>
+
+          <View style={styles.bioLoginRow}>
+            <TouchableOpacity
+              style={styles.bioLoginBtn}
+              onPress={() => {
+                setError(null);
+                setFaceModalOpen(true);
+              }}
+              disabled={submitting}
+            >
+              <Ionicons name="scan-outline" size={20} color={COLORS.primary} />
+              <Text style={styles.bioLoginText}>Face ID (Khuôn mặt)</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.bioLoginBtn, { borderColor: '#99F6E4', backgroundColor: '#F0FDFA' }]}
+              onPress={handleFingerprintLogin}
+              disabled={submitting}
+            >
+              <Ionicons name="finger-print-outline" size={20} color="#0F766E" />
+              <Text style={[styles.bioLoginText, { color: '#0F766E' }]}>Vân tay</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <Text style={styles.footerText}>
           StaffFlow • Đồng bộ thời gian thực qua Firebase Firestore ({getActiveProjectId()})
         </Text>
       </ScrollView>
+
+      <FaceIdScannerModal
+        visible={faceModalOpen}
+        title="Đăng nhập bằng Face ID"
+        subtitle="Nhìn thẳng vào vòng tròn quét TrueDepth (FaceNet512)"
+        actionLabel="Quét khuôn mặt để đăng nhập"
+        onCapture={async (uri) => {
+          try {
+            const res = await signInWithFace(uri, username);
+            return {
+              ok: true,
+              message: `Đăng nhập thành công (${Math.round(res.similarity * 100)}%)`,
+            };
+          } catch (err: unknown) {
+            return {
+              ok: false,
+              message: err instanceof Error ? err.message : 'Khuôn mặt không khớp.',
+            };
+          }
+        }}
+        onClose={() => setFaceModalOpen(false)}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -476,5 +542,44 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.textMuted,
     marginTop: 20,
+  },
+  bioDividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 18,
+    marginBottom: 12,
+  },
+  bioDividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: COLORS.border,
+  },
+  bioDividerText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+  },
+  bioLoginRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  bioLoginBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 11,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    backgroundColor: COLORS.primaryLight,
+  },
+  bioLoginText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: COLORS.primary,
   },
 });

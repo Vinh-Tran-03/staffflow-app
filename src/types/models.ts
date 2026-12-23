@@ -65,7 +65,7 @@ export interface SeasonalEditRequest {
 export interface AuthSession {
   user: UserAccount;
   employee: EmployeeProfile;
-  loginMethod: 'password' | 'qr';
+  loginMethod: 'password' | 'qr' | 'face' | 'fingerprint';
   loggedInAt: string;
 }
 

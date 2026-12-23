@@ -127,8 +127,89 @@ if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(BG_NOTIFICATION_TASK)) {
   });
 }
 
+export interface InAppBannerEvent {
+  id: string;
+  title: string;
+  body: string;
+  createdAt: number;
+}
+
+const bannerListeners = new Set<(ev: InAppBannerEvent) => void>();
+
+export function subscribeInAppBanner(
+  listener: (ev: InAppBannerEvent) => void
+): () => void {
+  bannerListeners.add(listener);
+  return () => bannerListeners.delete(listener);
+}
+
+function emitInAppBanner(title: string, body: string) {
+  const ev: InAppBannerEvent = {
+    id: `bn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title,
+    body,
+    createdAt: Date.now(),
+  };
+  bannerListeners.forEach((fn) => {
+    try {
+      fn(ev);
+    } catch {
+      // Ignore
+    }
+  });
+}
+
+export function getWebNotificationPermission(): 'granted' | 'denied' | 'default' | 'unsupported' {
+  if (Platform.OS !== 'web' || typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
+  return window.Notification.permission;
+}
+
+export async function requestWebNotificationPermission(): Promise<
+  'granted' | 'denied' | 'default' | 'unsupported'
+> {
+  if (Platform.OS !== 'web' || typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
+  try {
+    return await window.Notification.requestPermission();
+  } catch {
+    return window.Notification.permission;
+  }
+}
+
+function playWebNotificationChime() {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+  try {
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.setValueAtTime(1174.66, now + 0.11);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.36);
+  } catch {
+    // Autoplay policy may block before user gesture
+  }
+}
+
 export async function initDeviceNotificationSystem(): Promise<void> {
-  if (Platform.OS === 'web') return;
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'default') {
+      void window.Notification.requestPermission().catch(() => {});
+    }
+    return;
+  }
   try {
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync(URGENT_CHANNEL_ID, {
@@ -165,21 +246,64 @@ export async function fireLocalUrgentNotification(
   body: string,
   speakVoice = false
 ): Promise<void> {
-  if (Platform.OS !== 'web') {
-    try {
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title,
-          body,
-          sound: true,
-          priority: Notifications.AndroidNotificationPriority.MAX,
-          ...(Platform.OS === 'android' ? { channelId: URGENT_CHANNEL_ID } : {}),
-        },
-        trigger: null,
-      });
-    } catch {
-      // Ignore notification scheduling error
+  // Always surface an immediate floating heads-up banner in-app (Web, iOS PWA, Android, Desktop)
+  emitInAppBanner(title, body);
+
+  if (Platform.OS === 'web') {
+    playWebNotificationChime();
+
+    // Native Browser / PWA Notification (works on Desktop Chrome/Edge, Android Chrome, and iOS 16.4+ PWA)
+    if (typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'granted') {
+      try {
+        if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
+          const reg = await Promise.race([
+            navigator.serviceWorker.ready,
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1000)),
+          ]);
+          if (reg && 'showNotification' in reg) {
+            await reg.showNotification(title, {
+              body,
+              icon: './apple-touch-icon.png',
+              badge: './icon-192.png',
+            });
+          } else {
+            new window.Notification(title, { body, icon: './apple-touch-icon.png' });
+          }
+        } else {
+          new window.Notification(title, { body, icon: './apple-touch-icon.png' });
+        }
+      } catch {
+        // Fallback already shown via floating heads-up banner
+      }
     }
+
+    if (speakVoice && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(`${title}. ${body}`);
+        utter.lang = 'vi-VN';
+        utter.rate = 0.98;
+        window.speechSynthesis.speak(utter);
+      } catch {
+        // Ignore web TTS failure
+      }
+    }
+    return;
+  }
+
+  try {
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title,
+        body,
+        sound: true,
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        ...(Platform.OS === 'android' ? { channelId: URGENT_CHANNEL_ID } : {}),
+      },
+      trigger: null,
+    });
+  } catch {
+    // Ignore notification scheduling error
   }
 
   if (speakVoice) {

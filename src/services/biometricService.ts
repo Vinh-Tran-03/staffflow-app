@@ -2,11 +2,12 @@ import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as LocalAuthentication from 'expo-local-authentication';
-import { doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
 import { db, COLLECTIONS } from '../config/firebase';
-import { AuthSession, BiometricProfile } from '../types/models';
+import { AuthSession, BiometricProfile, EmployeeProfile, UserAccount } from '../types/models';
 import { generateId, hashPassword } from '../utils/crypto';
 import { notifyManagers } from './auditService';
+import { ensureDefaultAdminSeeded } from './authService';
 
 const DEVICE_ID_KEY = '@staffflow_biometric_device_id_v1';
 const FACENET_SERVER_KEY = '@staffflow_facenet512_server_v1';
@@ -384,5 +385,160 @@ export async function verifyEmployeeFingerprint(employeeId: string): Promise<{
   return {
     matched: true,
     message: 'Xác thực vân tay trùng khớp dữ liệu hệ thống!',
+  };
+}
+
+/**
+ * Authenticates & logs in a user directly via FaceNet512 face embedding comparison
+ * against enrolled biometric_profiles in Firestore.
+ */
+export async function loginWithFace(
+  imageUri: string,
+  usernameHint?: string
+): Promise<{ session: AuthSession; similarity: number }> {
+  await ensureDefaultAdminSeeded();
+  const { embedding, engine } = await extractFaceNet512Embedding(imageUri);
+  const threshold =
+    engine === 'Facenet512-Server'
+      ? FACENET512_SERVER_THRESHOLD
+      : FACENET512_ONDEVICE_THRESHOLD;
+
+  const snap = await getDocs(collection(db, COLLECTIONS.BIOMETRIC_PROFILES));
+  const enrolled = snap.docs
+    .map((d) => d.data() as BiometricProfile)
+    .filter((p) => Array.isArray(p.faceEmbedding) && p.faceEmbedding.length === FACENET512_DIM);
+
+  if (enrolled.length === 0) {
+    throw new Error(
+      'Chưa có tài khoản nào đăng ký khuôn mặt (FaceNet512). Vui lòng đăng nhập bằng mật khẩu và đăng ký khuôn mặt ở mục Chấm công trước.'
+    );
+  }
+
+  let bestProfile: BiometricProfile | null = null;
+  let bestScore = -1;
+
+  for (const prof of enrolled) {
+    const score = cosineSimilarity(prof.faceEmbedding!, embedding);
+    if (score > bestScore) {
+      bestScore = score;
+      bestProfile = prof;
+    }
+  }
+
+  // If username hint was typed, verify that user's score specifically if they are enrolled
+  if (usernameHint?.trim()) {
+    const usersSnap = await getDocs(collection(db, COLLECTIONS.USERS));
+    const hintedUser = usersSnap.docs
+      .map((d) => d.data() as UserAccount)
+      .find((u) => u.username.toLowerCase() === usernameHint.trim().toLowerCase());
+    if (hintedUser) {
+      const hintedProf = enrolled.find((p) => p.userId === hintedUser.id);
+      if (hintedProf) {
+        bestProfile = hintedProf;
+        bestScore = cosineSimilarity(hintedProf.faceEmbedding!, embedding);
+      }
+    }
+  }
+
+  const pct = Math.round(bestScore * 1000) / 10;
+  if (!bestProfile || bestScore < threshold) {
+    throw new Error(
+      `Không nhận diện được khuôn mặt trùng khớp (${pct}% < ${Math.round(threshold * 100)}%). Vui lòng thử lại ở nơi đủ sáng.`
+    );
+  }
+
+  const [userSnap, empSnap] = await Promise.all([
+    getDoc(doc(db, COLLECTIONS.USERS, bestProfile.userId)),
+    getDoc(doc(db, COLLECTIONS.EMPLOYEES, bestProfile.employeeId)),
+  ]);
+  if (!userSnap.exists() || !empSnap.exists()) {
+    throw new Error('Không tìm thấy tài khoản liên kết với dữ liệu khuôn mặt này.');
+  }
+  const user = userSnap.data() as UserAccount;
+  if (user.status === 'locked') {
+    throw new Error('Tài khoản đã bị khóa. Vui lòng liên hệ quản lý.');
+  }
+
+  const now = new Date().toISOString();
+  void updateDoc(doc(db, COLLECTIONS.USERS, user.id), {
+    lastLoginAt: now,
+    updatedAt: now,
+  }).catch(() => {});
+
+  return {
+    similarity: bestScore,
+    session: {
+      user: { ...user, lastLoginAt: now },
+      employee: empSnap.data() as EmployeeProfile,
+      loginMethod: 'face',
+      loggedInAt: now,
+    },
+  };
+}
+
+/**
+ * Authenticates & logs in a user directly via native Fingerprint / Touch ID
+ * matched against the enrolled device-bound fingerprintHash in Firestore.
+ */
+export async function loginWithFingerprint(): Promise<AuthSession> {
+  if (Platform.OS === 'web') {
+    throw new Error('Đăng nhập vân tay chỉ hỗ trợ trên điện thoại Android / iOS. Trên bản Web vui lòng dùng Face ID (Khuôn mặt) hoặc Tài khoản.');
+  }
+  await ensureDefaultAdminSeeded();
+
+  const hasHardware = await LocalAuthentication.hasHardwareAsync();
+  const isEnrolled = await LocalAuthentication.isEnrolledAsync();
+  if (!hasHardware || !isEnrolled) {
+    throw new Error('Thiết bị chưa kích hoạt cảm biến vân tay / Touch ID.');
+  }
+
+  const deviceId = await getOrCreateDeviceId();
+  const snap = await getDocs(collection(db, COLLECTIONS.BIOMETRIC_PROFILES));
+  const matchedProfile = snap.docs
+    .map((d) => d.data() as BiometricProfile)
+    .find(
+      (p) =>
+        p.fingerprintDeviceId === deviceId &&
+        p.fingerprintHash === hashPassword(`${p.employeeId}::${deviceId}::STAFFFLOW_FP_V1`)
+    );
+
+  if (!matchedProfile) {
+    throw new Error(
+      'Thiết bị này chưa đăng ký vân tay cho tài khoản nào. Vui lòng đăng nhập bằng mật khẩu và bấm "Đăng ký Vân tay" ở mục Chấm công trước.'
+    );
+  }
+
+  const authRes = await LocalAuthentication.authenticateAsync({
+    promptMessage: `Xác thực vân tay để đăng nhập (${matchedProfile.employeeName})`,
+    cancelLabel: 'Hủy',
+    disableDeviceFallback: false,
+  });
+  if (!authRes.success) {
+    throw new Error('Xác thực vân tay không thành công hoặc đã bị hủy.');
+  }
+
+  const [userSnap, empSnap] = await Promise.all([
+    getDoc(doc(db, COLLECTIONS.USERS, matchedProfile.userId)),
+    getDoc(doc(db, COLLECTIONS.EMPLOYEES, matchedProfile.employeeId)),
+  ]);
+  if (!userSnap.exists() || !empSnap.exists()) {
+    throw new Error('Không tìm thấy tài khoản liên kết với vân tay này.');
+  }
+  const user = userSnap.data() as UserAccount;
+  if (user.status === 'locked') {
+    throw new Error('Tài khoản đã bị khóa. Vui lòng liên hệ quản lý.');
+  }
+
+  const now = new Date().toISOString();
+  void updateDoc(doc(db, COLLECTIONS.USERS, user.id), {
+    lastLoginAt: now,
+    updatedAt: now,
+  }).catch(() => {});
+
+  return {
+    user: { ...user, lastLoginAt: now },
+    employee: empSnap.data() as EmployeeProfile,
+    loginMethod: 'fingerprint',
+    loggedInAt: now,
   };
 }

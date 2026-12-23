@@ -20,9 +20,11 @@ import { SeasonalScreen } from './src/screens/SeasonalScreen';
 import { AppNotification } from './src/types/models';
 import { subscribeUserNotifications } from './src/services/auditService';
 import {
+  InAppBannerEvent,
   initDeviceNotificationSystem,
   rememberDeviceRole,
   subscribeGlobalBroadcastNotifications,
+  subscribeInAppBanner,
   subscribeManagerActivityNotifications,
 } from './src/services/broadcastNotificationService';
 import { useWifiSyncMonitor } from './src/services/syncService';
@@ -91,15 +93,24 @@ function MainShell() {
   const [activeTab, setActiveTab] = useState<TabKey>('attendance');
   const [selectedDate, setSelectedDate] = useState(formatVnDate());
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [activeBanner, setActiveBanner] = useState<InAppBannerEvent | null>(null);
 
   // Always active even when logged out or on LoginScreen!
   useEffect(() => {
     void initDeviceNotificationSystem();
     const unsubBroadcast = subscribeGlobalBroadcastNotifications();
     const unsubManagerAct = subscribeManagerActivityNotifications();
+    let hideTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubBanner = subscribeInAppBanner((ev) => {
+      setActiveBanner(ev);
+      if (hideTimer) clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => setActiveBanner(null), 6500);
+    });
     return () => {
       unsubBroadcast();
       unsubManagerAct();
+      unsubBanner();
+      if (hideTimer) clearTimeout(hideTimer);
     };
   }, []);
 
@@ -112,6 +123,27 @@ function MainShell() {
     return subscribeUserNotifications(session.user.id, setNotifications);
   }, [session]);
 
+  const floatingBanner = activeBanner ? (
+    <TouchableOpacity
+      activeOpacity={0.9}
+      style={styles.floatingBanner}
+      onPress={() => setActiveBanner(null)}
+    >
+      <View style={styles.floatingBannerIcon}>
+        <Ionicons name="notifications" size={18} color="#FFFFFF" />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.floatingBannerTitle} numberOfLines={1}>
+          {activeBanner.title}
+        </Text>
+        <Text style={styles.floatingBannerBody} numberOfLines={2}>
+          {activeBanner.body}
+        </Text>
+      </View>
+      <Ionicons name="close" size={18} color="#94A3B8" />
+    </TouchableOpacity>
+  ) : null;
+
   if (loading) {
     return (
       <View style={styles.loadingRoot}>
@@ -122,7 +154,12 @@ function MainShell() {
   }
 
   if (!session) {
-    return <LoginScreen />;
+    return (
+      <View style={{ flex: 1 }}>
+        <LoginScreen />
+        {floatingBanner}
+      </View>
+    );
   }
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
@@ -154,6 +191,7 @@ function MainShell() {
 
   return (
     <SafeAreaView style={styles.shell} edges={['top', 'bottom']}>
+      {floatingBanner}
       {/* Top App Bar — SyncStatusPill isolated so network events NEVER re-render tabs */}
       <View style={styles.topBar}>
         <View style={styles.topLeft}>
@@ -393,5 +431,45 @@ const styles = StyleSheet.create({
   tabLabelActive: {
     color: COLORS.primary,
     fontWeight: '700',
+  },
+  floatingBanner: {
+    position: 'absolute',
+    top: 14,
+    left: 14,
+    right: 14,
+    zIndex: 9999,
+    maxWidth: 480,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#0F172A',
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: '#334155',
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 16,
+    elevation: 10,
+  },
+  floatingBannerIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  floatingBannerTitle: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  floatingBannerBody: {
+    color: '#CBD5E1',
+    fontSize: 12,
+    marginTop: 2,
   },
 });

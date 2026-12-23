@@ -19,6 +19,8 @@ import {
 } from '../services/auditService';
 import {
   ScheduleBroadcastConfig,
+  getWebNotificationPermission,
+  requestWebNotificationPermission,
   saveBroadcastSettings,
   subscribeGlobalBroadcastNotifications,
 } from '../services/broadcastNotificationService';
@@ -50,6 +52,7 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
     'Quản lý vừa công bố lịch trực mới. Mọi nhân viên vui lòng kiểm tra ca làm ngay.'
   );
   const [bcBusy, setBcBusy] = useState(false);
+  const [webPerm, setWebPerm] = useState(getWebNotificationPermission());
 
   useEffect(() => {
     if (!isManager) return;
@@ -67,6 +70,16 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
+  const handleEnableWebNotif = async () => {
+    const res = await requestWebNotificationPermission();
+    setWebPerm(res);
+    if (res === 'granted') {
+      showAlert('Đã bật thông báo Web', 'Trình duyệt sẽ tự động hiển thị thông báo nổi & chuông báo khi có lịch mới hoặc hoạt động nhân sự.');
+    } else if (res === 'denied') {
+      showAlert('Trình duyệt đang chặn thông báo', 'Vui lòng mở Cài đặt trang web trên trình duyệt để cho phép Thông báo (Notifications).');
+    }
+  };
+
   const handleSaveBroadcast = async (sendNow: boolean) => {
     setBcBusy(true);
     try {
@@ -81,7 +94,7 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
       showAlert(
         sendNow ? 'Đã phát thông báo tới mọi thiết bị' : 'Đã lưu cấu hình thông báo',
         sendNow
-          ? 'Thông báo mức cao đã gửi đến tất cả máy (kể cả máy đang đăng xuất hoặc đã đóng app).'
+          ? 'Thông báo mức cao đã gửi đến tất cả máy (kể cả bản Web, iOS, Android và máy đang đăng xuất).'
           : 'Cài đặt thông báo đã được cập nhật.'
       );
     } catch (err: unknown) {
@@ -100,7 +113,33 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
   };
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.root}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator
+      persistentScrollbar
+    >
+      {/* Web Notification Permission Banner */}
+      {Platform.OS === 'web' ? (
+        <View style={styles.webNotifBar}>
+          <Ionicons
+            name={webPerm === 'granted' ? 'notifications' : 'notifications-outline'}
+            size={18}
+            color={webPerm === 'granted' ? COLORS.success : COLORS.primary}
+          />
+          <Text style={styles.webNotifText}>
+            {webPerm === 'granted'
+              ? 'Đã bật thông báo trình duyệt Web & âm thanh nổi'
+              : 'Bật thông báo trình duyệt để nhận thông báo lịch mới ngay cả khi dùng bản Web'}
+          </Text>
+          {webPerm !== 'granted' && webPerm !== 'unsupported' ? (
+            <TouchableOpacity style={styles.webNotifBtn} onPress={handleEnableWebNotif}>
+              <Text style={styles.webNotifBtnText}>Bật ngay</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
+
       {/* Manager Global High-Priority Broadcast & Voice Settings */}
       {isManager ? (
         <View style={styles.bcCard}>
@@ -111,7 +150,7 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
             </Text>
           </View>
           <Text style={styles.bcSub}>
-            Gửi thông báo mức cao đến tất cả máy (kể cả khi đã đăng xuất hoặc đóng app). Quản lý có thể sửa nội dung hoặc tắt bất cứ lúc nào.
+            Gửi thông báo mức cao đến tất cả máy (Android, iOS, Desktop và bản Web, kể cả khi đã đăng xuất). Quản lý có thể sửa nội dung hoặc tắt bất cứ lúc nào.
           </Text>
 
           <View style={styles.switchRow}>
@@ -176,7 +215,7 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
       <View style={styles.headerRow}>
         <View>
           <Text style={styles.title}>Thông báo ({notifications.length})</Text>
-          <Text style={styles.subtitle}>{unreadCount} thông báo chưa đọc</Text>
+          <Text style={styles.subtitle}>{unreadCount} thông báo chưa đọc • Cuộn con lăn để xem thêm</Text>
         </View>
         {unreadCount > 0 ? (
           <TouchableOpacity
@@ -198,43 +237,52 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
           </Text>
         </View>
       ) : (
-        notifications.map((item) => (
-          <TouchableOpacity
-            key={item.id}
-            style={[styles.card, !item.isRead && styles.cardUnread]}
-            onPress={async () => {
-              if (!item.isRead) {
-                await markNotificationRead(item.id);
-              }
-              if (item.relatedDate) {
-                onNavigateToDate(item.relatedDate);
-              }
-            }}
+        <View style={styles.scrollListBox}>
+          <ScrollView
+            style={styles.scrollListInner}
+            nestedScrollEnabled
+            showsVerticalScrollIndicator
+            persistentScrollbar
           >
-            <View
-              style={[
-                styles.iconWrap,
-                !item.isRead && { backgroundColor: COLORS.primaryLight },
-              ]}
-            >
-              <Ionicons
-                name={getIcon(item.type)}
-                size={20}
-                color={!item.isRead ? COLORS.primary : COLORS.textSecondary}
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <View style={styles.titleRow}>
-                <Text style={[styles.itemTitle, !item.isRead && { color: COLORS.primaryDark }]}>
-                  {item.title}
-                </Text>
-                {!item.isRead ? <View style={styles.unreadDot} /> : null}
-              </View>
-              <Text style={styles.itemMsg}>{item.message}</Text>
-              <Text style={styles.itemTime}>{formatVnDateTime(item.createdAt)}</Text>
-            </View>
-          </TouchableOpacity>
-        ))
+            {notifications.map((item) => (
+              <TouchableOpacity
+                key={item.id}
+                style={[styles.card, !item.isRead && styles.cardUnread]}
+                onPress={async () => {
+                  if (!item.isRead) {
+                    await markNotificationRead(item.id);
+                  }
+                  if (item.relatedDate) {
+                    onNavigateToDate(item.relatedDate);
+                  }
+                }}
+              >
+                <View
+                  style={[
+                    styles.iconWrap,
+                    !item.isRead && { backgroundColor: COLORS.primaryLight },
+                  ]}
+                >
+                  <Ionicons
+                    name={getIcon(item.type)}
+                    size={20}
+                    color={!item.isRead ? COLORS.primary : COLORS.textSecondary}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <View style={styles.titleRow}>
+                    <Text style={[styles.itemTitle, !item.isRead && { color: COLORS.primaryDark }]}>
+                      {item.title}
+                    </Text>
+                    {!item.isRead ? <View style={styles.unreadDot} /> : null}
+                  </View>
+                  <Text style={styles.itemMsg}>{item.message}</Text>
+                  <Text style={styles.itemTime}>{formatVnDateTime(item.createdAt)}</Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
       )}
     </ScrollView>
   );
@@ -243,6 +291,38 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.bg },
   content: { padding: 16, paddingBottom: 32, maxWidth: 860, width: '100%', alignSelf: 'center' },
+  webNotifBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  webNotifText: { flex: 1, fontSize: 12.5, fontWeight: '600', color: COLORS.primaryDark },
+  webNotifBtn: {
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  webNotifBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  scrollListBox: {
+    maxHeight: 460,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 16,
+    backgroundColor: COLORS.surface,
+    padding: 8,
+    overflow: 'hidden',
+  },
+  scrollListInner: {
+    maxHeight: 444,
+  },
   bcCard: {
     backgroundColor: COLORS.surface,
     borderRadius: 16,
