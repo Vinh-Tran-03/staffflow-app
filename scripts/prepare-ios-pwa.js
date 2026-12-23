@@ -131,9 +131,10 @@ const smartIosInstallerScript = `
         }
 
         var ua = navigator.userAgent || '';
+        var isNativeWrapper = window.location.search.indexOf('ios_native=1') !== -1;
         var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
         var isStandalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
-        if (!isIOS || isStandalone) return;
+        if (!isIOS || isStandalone || isNativeWrapper) return;
 
         var dismissed = false;
         try { dismissed = sessionStorage.getItem('sf_ios_banner_closed') === '1'; } catch (e) {}

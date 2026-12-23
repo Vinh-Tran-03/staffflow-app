@@ -1,0 +1,114 @@
+name: Build iOS 15.0+ Unsigned IPA (iOS 15.8.8 Compatible)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'ios15-native/**'
+      - '.github/workflows/build-ios15-ipa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios15-ipa:
+    name: Build StaffFlow-v0.0.9-iOS15-unsigned.ipa
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate AppIcon & LaunchBg Assets for iOS 15+
+        run: |
+          mkdir -p ios15-native/Resources/Assets.xcassets/AppIcon.appiconset
+          mkdir -p ios15-native/Resources/Assets.xcassets/LaunchBg.colorset
+
+          cat > ios15-native/Resources/Assets.xcassets/Contents.json << 'EOF'
+          { "info": { "author": "xcode", "version": 1 } }
+          EOF
+
+          cat > ios15-native/Resources/Assets.xcassets/LaunchBg.colorset/Contents.json << 'EOF'
+          {
+            "colors": [
+              {
+                "color": {
+                  "color-space": "srgb",
+                  "components": { "alpha": "1.000", "blue": "0.988", "green": "0.980", "red": "0.973" }
+                },
+                "idiom": "universal"
+              }
+            ],
+            "info": { "author": "xcode", "version": 1 }
+          }
+          EOF
+
+          sips -z 120 120 assets/icon.png --out ios15-native/Resources/Assets.xcassets/AppIcon.appiconset/icon-60@2x.png
+          sips -z 180 180 assets/icon.png --out ios15-native/Resources/Assets.xcassets/AppIcon.appiconset/icon-60@3x.png
+          sips -z 152 152 assets/icon.png --out ios15-native/Resources/Assets.xcassets/AppIcon.appiconset/icon-76@2x.png
+          sips -z 167 167 assets/icon.png --out ios15-native/Resources/Assets.xcassets/AppIcon.appiconset/icon-83.5@2x.png
+          sips -z 1024 1024 assets/icon.png --out ios15-native/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+
+          cat > ios15-native/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json << 'EOF'
+          {
+            "images": [
+              { "filename": "icon-60@2x.png", "idiom": "iphone", "scale": "2x", "size": "60x60" },
+              { "filename": "icon-60@3x.png", "idiom": "iphone", "scale": "3x", "size": "60x60" },
+              { "filename": "icon-76@2x.png", "idiom": "ipad", "scale": "2x", "size": "76x76" },
+              { "filename": "icon-83.5@2x.png", "idiom": "ipad", "scale": "2x", "size": "83.5x83.5" },
+              { "filename": "icon-1024.png", "idiom": "ios-marketing", "scale": "1x", "size": "1024x1024" }
+            ],
+            "info": { "author": "xcode", "version": 1 }
+          }
+          EOF
+
+      - name: Generate Xcode Project & Build iOS 15.0+ Unsigned .app
+        working-directory: ios15-native
+        run: |
+          xcodegen generate
+          xcodebuild \
+            -project StaffFlow.xcodeproj \
+            -scheme StaffFlow \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package & Verify MinimumOSVersion=15.0 IPA
+        working-directory: ios15-native
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/StaffFlow.app"
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP_PATH/Info.plist"
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          cd build
+          zip -qr ../StaffFlow-v0.0.9-iOS15-unsigned.ipa Payload
+          ls -lh ../StaffFlow-v0.0.9-iOS15-unsigned.ipa
+
+      - name: Upload iOS 15+ IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StaffFlow-v0.0.9-iOS15-unsigned-ipa
+          path: ios15-native/StaffFlow-v0.0.9-iOS15-unsigned.ipa
+          retention-days: 30
+
+      - name: Publish GitHub Release v0.0.9-ios15
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v0.0.9-ios15"
+          gh release delete "$TAG" --yes 2>/dev/null || true
+          gh release create "$TAG" ios15-native/StaffFlow-v0.0.9-iOS15-unsigned.ipa \
+            --title "StaffFlow v0.0.9 – iOS 15.0+ / iOS 15.8.8 (Unsigned IPA)" \
+            --notes "Bản cài đặt iOS tương thích từ iOS 15.0 trở lên (bao gồm iOS 15.8.8 trên iPhone 6s/7/SE1 đến iOS 18+). Cài trực tiếp bằng Sideloadly / AltStore với Apple ID miễn phí."
