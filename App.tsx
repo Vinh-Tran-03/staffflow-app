@@ -1,20 +1,397 @@
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  ActivityIndicator,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { AuthProvider, useAuth } from './src/context/AuthContext';
+import { LoginScreen } from './src/screens/LoginScreen';
+import { AttendanceScreen } from './src/screens/AttendanceScreen';
+import { ScheduleScreen } from './src/screens/ScheduleScreen';
+import { ReportsScreen } from './src/screens/ReportsScreen';
+import { NotificationsScreen } from './src/screens/NotificationsScreen';
+import { AccountScreen } from './src/screens/AccountScreen';
+import { SeasonalScreen } from './src/screens/SeasonalScreen';
+import { AppNotification } from './src/types/models';
+import { subscribeUserNotifications } from './src/services/auditService';
+import {
+  initDeviceNotificationSystem,
+  rememberDeviceRole,
+  subscribeGlobalBroadcastNotifications,
+  subscribeManagerActivityNotifications,
+} from './src/services/broadcastNotificationService';
+import { useWifiSyncMonitor } from './src/services/syncService';
+import { COLORS } from './src/theme/colors';
+import { formatVnDate } from './src/utils/time';
+
+type TabKey = 'attendance' | 'schedule' | 'seasonal' | 'reports' | 'notifications' | 'account';
+
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Lỗi không xác định' };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <View style={styles.errorBoundary}>
+          <Ionicons name="warning-outline" size={44} color={COLORS.danger} />
+          <Text style={styles.errTitle}>Ứng dụng vừa tự phục hồi lỗi</Text>
+          <Text style={styles.errDesc}>{this.state.message}</Text>
+          <TouchableOpacity
+            style={styles.errBtn}
+            onPress={() => this.setState({ hasError: false, message: '' })}
+          >
+            <Text style={styles.errBtnText}>Tải lại màn hình</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function SyncStatusPill() {
+  const sync = useWifiSyncMonitor();
+  const syncColors =
+    sync.state === 'online'
+      ? { bg: COLORS.successBg, fg: COLORS.successText, dot: COLORS.success, label: sync.networkType }
+      : sync.state === 'syncing'
+        ? { bg: COLORS.infoBg, fg: COLORS.infoText, dot: COLORS.info, label: 'Đang đồng bộ' }
+        : { bg: COLORS.warningBg, fg: COLORS.warningText, dot: COLORS.warning, label: 'Ngoại tuyến' };
+
+  return (
+    <TouchableOpacity
+      style={[styles.syncPill, { backgroundColor: syncColors.bg }]}
+      onPress={sync.triggerSync}
+    >
+      <View style={[styles.syncDot, { backgroundColor: syncColors.dot }]} />
+      <Text style={[styles.syncText, { color: syncColors.fg }]}>
+        {syncColors.label}
+      </Text>
+    </TouchableOpacity>
+  );
+}
+
+function MainShell() {
+  const { session, loading } = useAuth();
+  const [activeTab, setActiveTab] = useState<TabKey>('attendance');
+  const [selectedDate, setSelectedDate] = useState(formatVnDate());
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+
+  // Always active even when logged out or on LoginScreen!
+  useEffect(() => {
+    void initDeviceNotificationSystem();
+    const unsubBroadcast = subscribeGlobalBroadcastNotifications();
+    const unsubManagerAct = subscribeManagerActivityNotifications();
+    return () => {
+      unsubBroadcast();
+      unsubManagerAct();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!session) {
+      setNotifications([]);
+      return;
+    }
+    void rememberDeviceRole(session.user.role);
+    return subscribeUserNotifications(session.user.id, setNotifications);
+  }, [session]);
+
+  if (loading) {
+    return (
+      <View style={styles.loadingRoot}>
+        <ActivityIndicator size="large" color={COLORS.primary} />
+        <Text style={styles.loadingText}>Đang khởi động StaffFlow...</Text>
+      </View>
+    );
+  }
+
+  if (!session) {
+    return <LoginScreen />;
+  }
+
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const showSeasonalTab =
+    session.user.role === 'manager' || Boolean(session.employee.isSeasonal);
+
+  const tabs: {
+    key: TabKey;
+    label: string;
+    icon: keyof typeof Ionicons.glyphMap;
+    activeIcon: keyof typeof Ionicons.glyphMap;
+  }[] = [
+    { key: 'attendance', label: 'Chấm công', icon: 'finger-print-outline', activeIcon: 'finger-print' },
+    { key: 'schedule', label: 'Lịch làm', icon: 'calendar-outline', activeIcon: 'calendar' },
+    ...(showSeasonalTab
+      ? [
+          {
+            key: 'seasonal' as TabKey,
+            label: 'Thời vụ',
+            icon: 'time-outline' as keyof typeof Ionicons.glyphMap,
+            activeIcon: 'time' as keyof typeof Ionicons.glyphMap,
+          },
+        ]
+      : []),
+    { key: 'reports', label: 'Báo cáo', icon: 'bar-chart-outline', activeIcon: 'bar-chart' },
+    { key: 'notifications', label: 'Thông báo', icon: 'notifications-outline', activeIcon: 'notifications' },
+    { key: 'account', label: 'Tài khoản', icon: 'person-outline', activeIcon: 'person' },
+  ];
+
+  return (
+    <SafeAreaView style={styles.shell} edges={['top', 'bottom']}>
+      {/* Top App Bar — SyncStatusPill isolated so network events NEVER re-render tabs */}
+      <View style={styles.topBar}>
+        <View style={styles.topLeft}>
+          <View style={styles.topLogo}>
+            <Ionicons name="calendar" size={18} color="#FFFFFF" />
+          </View>
+          <Text style={styles.topBrand}>StaffFlow</Text>
+        </View>
+
+        <View style={styles.topRight}>
+          <SyncStatusPill />
+          <Text style={styles.topUser} numberOfLines={1}>
+            {session.employee.employeeCode}
+          </Text>
+        </View>
+      </View>
+
+      {/* Mount ONLY active tab to prevent Android memory/OOM & concurrent Firestore listener overload */}
+      <View style={styles.body}>
+        {activeTab === 'attendance' ? (
+          <AttendanceScreen
+            selectedDate={selectedDate}
+            onChangeDate={setSelectedDate}
+          />
+        ) : null}
+        {activeTab === 'schedule' ? (
+          <ScheduleScreen
+            selectedDate={selectedDate}
+            onChangeDate={setSelectedDate}
+          />
+        ) : null}
+        {activeTab === 'seasonal' ? (
+          <SeasonalScreen
+            selectedDate={selectedDate}
+            onChangeDate={setSelectedDate}
+          />
+        ) : null}
+        {activeTab === 'reports' ? <ReportsScreen /> : null}
+        {activeTab === 'notifications' ? (
+          <NotificationsScreen
+            notifications={notifications}
+            onNavigateToDate={(date) => {
+              setSelectedDate(date);
+              setActiveTab('attendance');
+            }}
+          />
+        ) : null}
+        {activeTab === 'account' ? <AccountScreen /> : null}
+      </View>
+
+      {/* Mobile Bottom Tab Bar */}
+      <View style={styles.tabBar}>
+        {tabs.map((t) => {
+          const active = activeTab === t.key;
+          return (
+            <TouchableOpacity
+              key={t.key}
+              style={styles.tabItem}
+              onPress={() => setActiveTab(t.key)}
+            >
+              <View style={styles.iconBox}>
+                <Ionicons
+                  name={active ? t.activeIcon : t.icon}
+                  size={22}
+                  color={active ? COLORS.primary : COLORS.textMuted}
+                />
+                {t.key === 'notifications' && unreadCount > 0 ? (
+                  <View style={styles.badge}>
+                    <Text style={styles.badgeText}>
+                      {unreadCount > 9 ? '9+' : unreadCount}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
+                {t.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </SafeAreaView>
+  );
+}
 
 export default function App() {
   return (
-    <View style={styles.container}>
-      <Text>Open up App.tsx to start working on your app!</Text>
-      <StatusBar style="auto" />
-    </View>
+    <SafeAreaProvider>
+      <StatusBar style="dark" />
+      <AppErrorBoundary>
+        <AuthProvider>
+          <MainShell />
+        </AuthProvider>
+      </AppErrorBoundary>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  errorBoundary: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: COLORS.bg,
     alignItems: 'center',
     justifyContent: 'center',
+    padding: 24,
+    gap: 10,
+  },
+  errTitle: { fontSize: 18, fontWeight: '800', color: COLORS.text },
+  errDesc: { fontSize: 13, color: COLORS.textSecondary, textAlign: 'center' },
+  errBtn: {
+    marginTop: 10,
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  errBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  loadingRoot: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+  },
+  loadingText: {
+    fontSize: 14,
+    color: COLORS.textSecondary,
+    fontWeight: '600',
+  },
+  shell: {
+    flex: 1,
+    backgroundColor: COLORS.surface,
+  },
+  topBar: {
+    height: 54,
+    backgroundColor: COLORS.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  topLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  topLogo: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topBrand: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: COLORS.text,
+  },
+  topRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  syncPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  syncDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  syncText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  topUser: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primary,
+    backgroundColor: COLORS.primaryLight,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  body: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.surface,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+  },
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 4,
+  },
+  iconBox: {
+    position: 'relative',
+  },
+  badge: {
+    position: 'absolute',
+    top: -4,
+    right: -10,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    backgroundColor: COLORS.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  badgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  tabLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+    marginTop: 2,
+  },
+  tabLabelActive: {
+    color: COLORS.primary,
+    fontWeight: '700',
   },
 });

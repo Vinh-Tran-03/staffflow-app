@@ -39,3 +39,11 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# local build artifacts
+*.apk
+*.exe
+*.zip
+/dist-web
+/desktop-electron
+

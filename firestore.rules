@@ -1,0 +1,12 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // StaffFlow Firestore Security Rules (Production template)
+    // Lưu ý: Ứng dụng hiện dùng đăng nhập tùy chỉnh theo bảng `users` (tài khoản Admin mặc định).
+    // Khi triển khai thực tế, khuyến nghị kết hợp Firebase Authentication Custom Tokens
+    // để kiểm tra request.auth.token.role == 'manager' ở phía máy chủ.
+    match /{document=**} {
+      allow read, write: if true;
+    }
+  }
+}

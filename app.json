@@ -1,17 +1,41 @@
 {
   "expo": {
-    "name": "staffflow-app",
+    "name": "StaffFlow",
     "slug": "staffflow-app",
-    "version": "1.0.0",
+    "version": "0.0.9",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.staffflow.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "StaffFlow cần quyền camera để chụp ảnh lịch làm việc, chấm công khuôn mặt FaceNet512 và quét mã QR đăng nhập.",
+        "NSPhotoLibraryUsageDescription": "StaffFlow cần quyền thư viện ảnh để tải ảnh lịch làm việc lên hệ thống.",
+        "NSFaceIDUsageDescription": "StaffFlow cần quyền sinh trắc học để xác thực chấm công vào/ra ca."
+      }
     },
     "android": {
+      "package": "com.staffflow.app",
+      "versionCode": 9,
+      "permissions": [
+        "INTERNET",
+        "ACCESS_NETWORK_STATE",
+        "ACCESS_WIFI_STATE",
+        "CHANGE_WIFI_STATE",
+        "CHANGE_NETWORK_STATE",
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE",
+        "READ_MEDIA_IMAGES",
+        "POST_NOTIFICATIONS",
+        "RECEIVE_BOOT_COMPLETED",
+        "VIBRATE",
+        "WAKE_LOCK",
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT"
+      ],
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#1D4ED8",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -19,7 +43,24 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
-    }
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "StaffFlow cần quyền thư viện ảnh để tải ảnh lịch làm việc.",
+          "cameraPermission": "StaffFlow cần quyền camera để chụp ảnh lịch làm việc."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "StaffFlow cần quyền camera để quét mã QR đăng nhập."
+        }
+      ],
+      "expo-sharing"
+    ]
   }
 }

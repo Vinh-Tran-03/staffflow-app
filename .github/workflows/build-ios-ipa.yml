@@ -1,0 +1,86 @@
+name: Build iOS Unsigned IPA (Sideloadly / AltStore)
+
+on:
+  push:
+    branches:
+      - main
+      - ios-build
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    name: Build StaffFlow-v0.0.9-unsigned.ipa
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install JS dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Generate native iOS project (Expo Prebuild)
+        run: npx expo prebuild --platform ios --clean --no-install
+
+      - name: Install CocoaPods dependencies
+        working-directory: ios
+        run: pod install --repo-update
+
+      - name: Build Unsigned Release .app with Xcode
+        working-directory: ios
+        run: |
+          WORKSPACE=$(find . -maxdepth 1 -name "*.xcworkspace" | head -n 1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          echo "Building workspace=$WORKSPACE scheme=$SCHEME"
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package .app into Unsigned .ipa
+        working-directory: ios
+        run: |
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: .app bundle not found!"
+            exit 1
+          fi
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          cd build
+          zip -qr ../StaffFlow-v0.0.9-unsigned.ipa Payload
+          ls -lh ../StaffFlow-v0.0.9-unsigned.ipa
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StaffFlow-v0.0.9-unsigned-ipa
+          path: ios/StaffFlow-v0.0.9-unsigned.ipa
+          retention-days: 30
+
+      - name: Publish GitHub Release with Unsigned IPA
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v0.0.9-ios"
+          gh release delete "$TAG" --yes 2>/dev/null || true
+          gh release create "$TAG" ios/StaffFlow-v0.0.9-unsigned.ipa \
+            --title "StaffFlow v0.0.9 iOS (Unsigned IPA for Sideloadly / AltStore)" \
+            --notes "File cài đặt iOS không ký (Unsigned IPA) dùng cho Sideloadly hoặc AltStore bằng Apple ID iCloud miễn phí (không cần Apple Developer trả phí)."
