@@ -1,10 +1,6 @@
 name: Build iOS Unsigned IPA (Sideloadly / AltStore)
 
 on:
-  push:
-    branches:
-      - main
-      - ios-build
   workflow_dispatch:
 
 permissions:
