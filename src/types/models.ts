@@ -217,7 +217,9 @@ export type NotificationType =
   | 'attendance_alert'
   | 'adjustment_requested'
   | 'adjustment_reviewed'
-  | 'account_updated';
+  | 'account_updated'
+  | 'app_update'
+  | 'chat_message';
 
 export interface AppNotification {
   id: string;
@@ -229,6 +231,60 @@ export interface AppNotification {
   relatedShiftId: string | null;
   isRead: boolean;
   createdAt: string;
+}
+
+export type ChatMessageType = 'text' | 'app_update';
+
+export interface ChatMessage {
+  id: string;
+  senderUserId: string;
+  senderEmployeeId: string;
+  senderName: string;
+  senderCode: string;
+  senderRole: UserRole;
+  type: ChatMessageType;
+  text: string;
+  targetVersion?: string;
+  downloadUrl?: string;
+  iosUrl?: string;
+  webUrl?: string;
+  changelog?: string;
+  forceUpdate?: boolean;
+  createdAt: string;
+}
+
+export interface AppUpdateRelease {
+  releaseId: string;
+  latestVersion: string;
+  changelog: string;
+  downloadUrl: string;
+  iosUrl?: string;
+  webUrl?: string;
+  forceUpdate: boolean;
+  publishedBy: string;
+  publishedAt: string;
+}
+
+export interface SeasonalVisibilityConfig {
+  allowSeasonalViewAll: boolean;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface AttendanceAnomalySummary {
+  employeeId: string;
+  employeeCode: string;
+  employeeName: string;
+  position: string;
+  month: string; // YYYY-MM
+  lateCount: number;
+  totalLateMinutes: number;
+  earlyLeaveCount: number;
+  totalEarlyMinutes: number;
+  missingPunchCount: number;
+  totalViolations: number;
+  severity: 'warning' | 'high';
+  latestViolationDate: string;
 }
 
 export type QrPurpose = 'login' | 'attendance_location';

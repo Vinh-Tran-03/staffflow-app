@@ -59,6 +59,7 @@ import {
   splitTimeRangeEvenly,
 } from '../services/autoScheduleService';
 import { ScheduleImageExportModal } from '../components/ScheduleImageExportModal';
+import { ScheduleImageViewerModal } from '../components/ScheduleImageViewerModal';
 import { getSeasonalRegistrationsForDate } from '../services/seasonalService';
 import { COLORS, SHADOWS } from '../theme/colors';
 import { ScheduleStatusBadge } from '../components/StatusBadge';
@@ -127,6 +128,7 @@ export function ScheduleScreen({ selectedDate, onChangeDate }: Props) {
   const [enableRotation, setEnableRotation] = useState(true);
   const [uncoveredNotes, setUncoveredNotes] = useState<string[]>([]);
   const [imageExportOpen, setImageExportOpen] = useState(false);
+  const [imageViewerOpen, setImageViewerOpen] = useState(false);
   const [externalImageDataUri, setExternalImageDataUri] = useState<string | null>(null);
   const [systemGeneratedImageUri, setSystemGeneratedImageUri] = useState<string | null>(null);
   const [autoDefaultShift, setAutoDefaultShift] = useState('OFF');
@@ -544,13 +546,34 @@ export function ScheduleScreen({ selectedDate, onChangeDate }: Props) {
                     </Text>
                   </View>
                 </View>
-                <View style={[styles.previewWrap, { marginTop: 10, backgroundColor: '#FFFFFF' }]}>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => setImageViewerOpen(true)}
+                  style={[styles.previewWrap, { marginTop: 10, backgroundColor: '#FFFFFF' }]}
+                >
                   <Image
                     source={{ uri: displayImg.uri }}
                     style={{ width: '100%', height: 340 }}
                     resizeMode="contain"
                   />
-                </View>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                      paddingVertical: 10,
+                      backgroundColor: COLORS.primaryLight,
+                      borderTopWidth: 1,
+                      borderTopColor: COLORS.primaryBorder,
+                    }}
+                  >
+                    <Ionicons name="expand-outline" size={16} color={COLORS.primary} />
+                    <Text style={{ fontSize: 13, fontWeight: '800', color: COLORS.primary }}>
+                      Nhấn để xem toàn màn hình & phóng to ảnh lịch
+                    </Text>
+                  </View>
+                </TouchableOpacity>
               </View>
             ) : null}
 
@@ -615,6 +638,15 @@ export function ScheduleScreen({ selectedDate, onChangeDate }: Props) {
             ) : null}
           </>
         )}
+
+        <ScheduleImageViewerModal
+          visible={imageViewerOpen}
+          imageUri={displayImg.uri}
+          date={selectedDate}
+          version={schedule?.version}
+          source={displayImg.source}
+          onClose={() => setImageViewerOpen(false)}
+        />
       </ScrollView>
     );
   }

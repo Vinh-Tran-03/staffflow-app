@@ -54,6 +54,7 @@ const ALL_MANAGEABLE_COLLECTIONS: { key: string; label: string; isUserCollection
   { key: COLLECTIONS.IMPORTED_FILES, label: 'Dữ liệu nhập từ tệp (imported_files)', isUserCollection: false },
   { key: COLLECTIONS.SYSTEM_CONFIG, label: 'Cấu hình & Thông báo phát sóng (system_config)', isUserCollection: false },
   { key: COLLECTIONS.BIOMETRIC_PROFILES, label: 'Dữ liệu khuôn mặt FaceNet512 & vân tay (biometric_profiles)', isUserCollection: false },
+  { key: COLLECTIONS.CHAT_MESSAGES, label: 'Tin nhắn trò chuyện & Yêu cầu cập nhật (chat_messages)', isUserCollection: false },
   { key: COLLECTIONS.EMPLOYEES, label: 'Hồ sơ nhân viên (employees)', isUserCollection: true },
   { key: COLLECTIONS.USERS, label: 'Tài khoản đăng nhập (users)', isUserCollection: true },
 ];

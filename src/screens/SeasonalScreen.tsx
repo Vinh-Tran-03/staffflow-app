@@ -17,6 +17,7 @@ import {
   EmployeeProfile,
   SeasonalEditRequest,
   SeasonalRegistration,
+  SeasonalVisibilityConfig,
 } from '../types/models';
 import { subscribeEmployees } from '../services/authService';
 import {
@@ -25,8 +26,10 @@ import {
   reviewSeasonalEditRequest,
   saveSeasonalRegistration,
   saveWeeklySeasonalRegistrations,
+  setSeasonalViewAllPermission,
   subscribeSeasonalEditRequests,
   subscribeSeasonalRegistrations,
+  subscribeSeasonalVisibilityConfig,
 } from '../services/seasonalService';
 import { COLORS, SHADOWS } from '../theme/colors';
 import { compareByExcelOrder } from '../utils/employeeOrder';
@@ -59,6 +62,13 @@ export function SeasonalScreen({ selectedDate, onChangeDate }: Props) {
 
   const [mode, setMode] = useState<'day' | 'week'>('day');
   const [managerTab, setManagerTab] = useState<'manage' | 'register'>('manage');
+  const [empViewTab, setEmpViewTab] = useState<'mine' | 'team'>('mine');
+  const [visibilityCfg, setVisibilityCfg] = useState<SeasonalVisibilityConfig>({
+    allowSeasonalViewAll: false,
+    updatedBy: '',
+    updatedAt: '',
+  });
+  const [togglingViewAll, setTogglingViewAll] = useState(false);
   const [registrations, setRegistrations] = useState<SeasonalRegistration[]>([]);
   const [editRequests, setEditRequests] = useState<SeasonalEditRequest[]>([]);
   const [employees, setEmployees] = useState<EmployeeProfile[]>([]);
@@ -83,27 +93,39 @@ export function SeasonalScreen({ selectedDate, onChangeDate }: Props) {
   const weekDates = useMemo(() => getWeekDates(selectedDate), [selectedDate]);
 
   useEffect(() => {
+    return subscribeSeasonalVisibilityConfig((cfg) => {
+      setVisibilityCfg(cfg);
+      if (!cfg.allowSeasonalViewAll) {
+        setEmpViewTab('mine');
+      }
+    });
+  }, []);
+
+  const canViewAllTeam = isManager || visibilityCfg.allowSeasonalViewAll;
+
+  useEffect(() => {
     if (!session) return;
-    const empFilter = isManager ? null : session.employee.id;
-    const unsubReg = subscribeSeasonalRegistrations(empFilter, setRegistrations);
-    const unsubReq = subscribeSeasonalEditRequests(empFilter, setEditRequests);
-    const unsubEmp = isManager ? subscribeEmployees(setEmployees) : () => {};
+    const regFilter = canViewAllTeam ? null : session.employee.id;
+    const reqFilter = isManager ? null : session.employee.id;
+    const unsubReg = subscribeSeasonalRegistrations(regFilter, setRegistrations);
+    const unsubReq = subscribeSeasonalEditRequests(reqFilter, setEditRequests);
+    const unsubEmp = canViewAllTeam ? subscribeEmployees(setEmployees) : () => {};
     return () => {
       unsubReg();
       unsubReq();
       unsubEmp();
     };
-  }, [session, isManager]);
+  }, [session, isManager, canViewAllTeam]);
 
   const myRegByDate = useMemo(() => {
     const map = new Map<string, SeasonalRegistration>();
     registrations.forEach((r) => {
-      if (!isManager || r.employeeId === session?.employee.id) {
+      if (r.employeeId === session?.employee.id) {
         map.set(r.date, r);
       }
     });
     return map;
-  }, [registrations, isManager, session]);
+  }, [registrations, session]);
 
   // Sync single-day form when selectedDate or registrations change
   useEffect(() => {
@@ -227,6 +249,20 @@ export function SeasonalScreen({ selectedDate, onChangeDate }: Props) {
     }
   };
 
+  const handleToggleViewAll = async (nextVal: boolean) => {
+    setTogglingViewAll(true);
+    try {
+      await setSeasonalViewAllPermission({
+        actor: session,
+        allowSeasonalViewAll: nextVal,
+      });
+    } catch (err: unknown) {
+      showAlert('Lỗi', err instanceof Error ? err.message : 'Không thể thay đổi cài đặt');
+    } finally {
+      setTogglingViewAll(false);
+    }
+  };
+
   // ==================== MANAGER VIEW ====================
   const canManagerSelfRegister = isManager && Boolean(session.employee.isSeasonal);
 
@@ -267,6 +303,42 @@ export function SeasonalScreen({ selectedDate, onChangeDate }: Props) {
           <Text style={styles.subtitle}>
             Theo dõi thời gian các bạn thời vụ đã đăng ký và duyệt yêu cầu chỉnh sửa sau 1 giờ
           </Text>
+
+          {/* Manager toggle: Allow seasonal staff to view all seasonal registrations (read-only) */}
+          <View
+            style={{
+              marginTop: 12,
+              padding: 12,
+              borderRadius: 12,
+              backgroundColor: visibilityCfg.allowSeasonalViewAll
+                ? COLORS.primaryLight
+                : COLORS.surfaceMuted,
+              borderWidth: 1,
+              borderColor: visibilityCfg.allowSeasonalViewAll
+                ? COLORS.primaryBorder
+                : COLORS.border,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 10,
+            }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 13, fontWeight: '800', color: COLORS.text }}>
+                Cho NV thời vụ xem lịch của tất cả NV thời vụ
+              </Text>
+              <Text style={{ fontSize: 11.5, color: COLORS.textSecondary, marginTop: 2 }}>
+                {visibilityCfg.allowSeasonalViewAll
+                  ? 'Đang BẬT • NV thời vụ xem được bảng lịch cả đội (Chỉ xem, không được sửa)'
+                  : 'Đang TẮT • NV thời vụ chỉ xem được lịch đăng ký của riêng mình'}
+              </Text>
+            </View>
+            <Switch
+              value={visibilityCfg.allowSeasonalViewAll}
+              onValueChange={handleToggleViewAll}
+              disabled={togglingViewAll}
+              trackColor={{ true: COLORS.primary }}
+            />
+          </View>
 
           <View style={styles.modeSwitch}>
             <TouchableOpacity
@@ -550,8 +622,284 @@ export function SeasonalScreen({ selectedDate, onChangeDate }: Props) {
   }
 
   // ==================== SEASONAL EMPLOYEE VIEW ====================
+  if (!isManager && visibilityCfg.allowSeasonalViewAll && empViewTab === 'team') {
+    const seasonalStaff = employees.filter((e) => e.isSeasonal);
+    const weekSet = new Set(weekDates);
+    const visibleRegs =
+      mode === 'day'
+        ? registrations.filter((r) => r.date === selectedDate)
+        : registrations.filter((r) => weekSet.has(r.date));
+
+    const staffMap = new Map<string, { id: string; fullName: string; employeeCode: string; position: string }>();
+    seasonalStaff.forEach((e) =>
+      staffMap.set(e.id, {
+        id: e.id,
+        fullName: e.fullName,
+        employeeCode: e.employeeCode,
+        position: e.position,
+      })
+    );
+    visibleRegs.forEach((r) => {
+      if (!staffMap.has(r.employeeId)) {
+        staffMap.set(r.employeeId, {
+          id: r.employeeId,
+          fullName: r.employeeName,
+          employeeCode: r.employeeCode,
+          position: r.position,
+        });
+      }
+    });
+    const matrixStaff = Array.from(staffMap.values()).sort(compareByExcelOrder);
+    const cellMap = new Map<string, SeasonalRegistration>();
+    visibleRegs.forEach((r) => cellMap.set(`${r.employeeId}__${r.date}`, r));
+
+    return (
+      <ScrollView style={styles.root} contentContainerStyle={styles.content}>
+        <View style={[styles.modeSwitch, { marginTop: 0, marginBottom: 12 }]}>
+          <TouchableOpacity
+            style={styles.modeBtn}
+            onPress={() => setEmpViewTab('mine')}
+          >
+            <Text style={styles.modeText}>Đăng ký của tôi</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.modeBtn, styles.modeBtnActive]}
+            onPress={() => setEmpViewTab('team')}
+          >
+            <Text style={[styles.modeText, styles.modeTextActive]}>
+              Lịch cả đội (Chỉ xem)
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.card}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.title}>Lịch đăng ký toàn đội thời vụ</Text>
+            <View style={[styles.lockBadge, { backgroundColor: COLORS.infoBg }]}>
+              <Text style={[styles.lockBadgeText, { color: COLORS.infoText }]}>Chỉ xem</Text>
+            </View>
+          </View>
+          <Text style={styles.subtitle}>
+            Quản lý đang mở quyền xem lịch đăng ký của tất cả nhân viên thời vụ. Bạn chỉ có thể xem và không thể chỉnh sửa lịch của người khác.
+          </Text>
+
+          <View style={styles.modeSwitch}>
+            <TouchableOpacity
+              style={[styles.modeBtn, mode === 'day' && styles.modeBtnActive]}
+              onPress={() => setMode('day')}
+            >
+              <Text style={[styles.modeText, mode === 'day' && styles.modeTextActive]}>
+                Xem theo ngày
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.modeBtn, mode === 'week' && styles.modeBtnActive]}
+              onPress={() => setMode('week')}
+            >
+              <Text style={[styles.modeText, mode === 'week' && styles.modeTextActive]}>
+                Xem theo tuần
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.dateBar}>
+            <TouchableOpacity
+              style={styles.dateNav}
+              onPress={() => onChangeDate(shiftDateByDays(selectedDate, mode === 'week' ? -7 : -1))}
+            >
+              <Ionicons name="chevron-back" size={20} color={COLORS.text} />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => onChangeDate(formatVnDate())}>
+              <Text style={styles.dateText}>
+                {mode === 'day'
+                  ? `Ngày ${formatDisplayDate(selectedDate)}`
+                  : `${formatDisplayDate(weekDates[0])} – ${formatDisplayDate(weekDates[6])}`}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.dateNav}
+              onPress={() => onChangeDate(shiftDateByDays(selectedDate, mode === 'week' ? 7 : 1))}
+            >
+              <Ionicons name="chevron-forward" size={20} color={COLORS.text} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {mode === 'week' ? (
+          matrixStaff.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <Ionicons name="calendar-outline" size={36} color={COLORS.textMuted} />
+              <Text style={styles.emptyTitle}>Chưa có dữ liệu đăng ký tuần này</Text>
+            </View>
+          ) : (
+            <View style={styles.matrixCard}>
+              <View style={styles.legendRow}>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#2563EB' }]} />
+                  <Text style={styles.legendText}>Có ca làm</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#94A3B8' }]} />
+                  <Text style={styles.legendText}>Đăng ký OFF</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#E2E8F0' }]} />
+                  <Text style={styles.legendText}>Chưa đăng ký</Text>
+                </View>
+              </View>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator>
+                <View style={styles.matrixTable}>
+                  <View style={styles.matrixHeaderRow}>
+                    <View style={[styles.matrixNameCell, styles.matrixHeaderCell]}>
+                      <Text style={styles.matrixHeaderTitle}>Nhân viên</Text>
+                      <Text style={styles.matrixHeaderSub}>{matrixStaff.length} người</Text>
+                    </View>
+                    {weekDates.map((d, idx) => {
+                      const dayWorkingCount = visibleRegs.filter((r) => r.date === d && !r.isOff).length;
+                      const isToday = d === formatVnDate();
+                      const [, mm, dd] = d.split('-');
+                      return (
+                        <View
+                          key={d}
+                          style={[
+                            styles.matrixDayCell,
+                            styles.matrixHeaderCell,
+                            isToday && styles.matrixTodayHeader,
+                          ]}
+                        >
+                          <Text style={[styles.matrixDayLabel, isToday && { color: COLORS.primary }]}>
+                            {WEEKDAY_LABELS[idx]}
+                          </Text>
+                          <Text style={styles.matrixDateSub}>{dd}/{mm}</Text>
+                          <View style={styles.matrixCountBadge}>
+                            <Text style={styles.matrixCountText}>{dayWorkingCount} ca</Text>
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+
+                  {matrixStaff.map((emp, rowIdx) => {
+                    const isMe = emp.id === session.employee.id;
+                    const empWeekShifts = weekDates.filter((d) => {
+                      const reg = cellMap.get(`${emp.id}__${d}`);
+                      return reg && !reg.isOff;
+                    }).length;
+                    return (
+                      <View
+                        key={emp.id}
+                        style={[
+                          styles.matrixRow,
+                          rowIdx % 2 === 1 && { backgroundColor: '#F8FAFC' },
+                          isMe && { backgroundColor: '#EFF6FF' },
+                        ]}
+                      >
+                        <View style={styles.matrixNameCell}>
+                          <Text style={styles.matrixEmpName} numberOfLines={1}>
+                            {emp.fullName}{isMe ? ' (Bạn)' : ''}
+                          </Text>
+                          <Text style={styles.matrixEmpMeta} numberOfLines={1}>
+                            {emp.position || 'Thời vụ'} • {empWeekShifts}/7 ngày
+                          </Text>
+                        </View>
+                        {weekDates.map((d) => {
+                          const reg = cellMap.get(`${emp.id}__${d}`);
+                          return (
+                            <View key={d} style={styles.matrixDayCell}>
+                              {!reg ? (
+                                <View style={styles.matrixEmptyPill}>
+                                  <Text style={styles.matrixEmptyText}>—</Text>
+                                </View>
+                              ) : reg.isOff ? (
+                                <View style={styles.matrixOffPill}>
+                                  <Text style={styles.matrixOffText}>OFF</Text>
+                                </View>
+                              ) : (
+                                <View style={styles.matrixWorkPill}>
+                                  <Text style={styles.matrixWorkText} numberOfLines={2}>
+                                    {reg.timeText.replace(/\s*-\s*/g, '\n')}
+                                  </Text>
+                                </View>
+                              )}
+                            </View>
+                          );
+                        })}
+                      </View>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+            </View>
+          )
+        ) : visibleRegs.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <Ionicons name="calendar-outline" size={36} color={COLORS.textMuted} />
+            <Text style={styles.emptyTitle}>Chưa có nhân viên thời vụ đăng ký trong ngày này</Text>
+          </View>
+        ) : (
+          visibleRegs.map((reg) => (
+            <View
+              key={reg.id}
+              style={[
+                styles.regCard,
+                reg.employeeId === session.employee.id && { borderColor: COLORS.primaryBorder },
+              ]}
+            >
+              <View style={styles.rowBetween}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.regEmp}>
+                    {reg.employeeName}{reg.employeeId === session.employee.id ? ' (Bạn)' : ''}
+                  </Text>
+                  <Text style={styles.regMeta}>
+                    {formatDisplayDate(reg.date)} • Vị trí: {reg.position}
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.timePill,
+                    reg.isOff && { backgroundColor: COLORS.surfaceMuted },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.timePillText,
+                      reg.isOff && { color: COLORS.textSecondary },
+                    ]}
+                  >
+                    {reg.isOff ? 'OFF' : reg.timeText}
+                  </Text>
+                </View>
+              </View>
+              {reg.note ? <Text style={styles.regNote}>Ghi chú: {reg.note}</Text> : null}
+            </View>
+          ))
+        )}
+      </ScrollView>
+    );
+  }
+
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
+      {!isManager && visibilityCfg.allowSeasonalViewAll ? (
+        <View style={[styles.modeSwitch, { marginTop: 0, marginBottom: 12 }]}>
+          <TouchableOpacity
+            style={[styles.modeBtn, styles.modeBtnActive]}
+            onPress={() => setEmpViewTab('mine')}
+          >
+            <Text style={[styles.modeText, styles.modeTextActive]}>
+              Đăng ký của tôi
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.modeBtn}
+            onPress={() => setEmpViewTab('team')}
+          >
+            <Text style={styles.modeText}>Lịch cả đội (Chỉ xem)</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       {canManagerSelfRegister ? (
         <View style={[styles.modeSwitch, { marginTop: 0, marginBottom: 12 }]}>
           <TouchableOpacity

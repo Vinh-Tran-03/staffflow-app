@@ -9,6 +9,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { AttendanceScreen } from './src/screens/AttendanceScreen';
@@ -17,8 +18,12 @@ import { ReportsScreen } from './src/screens/ReportsScreen';
 import { NotificationsScreen } from './src/screens/NotificationsScreen';
 import { AccountScreen } from './src/screens/AccountScreen';
 import { SeasonalScreen } from './src/screens/SeasonalScreen';
-import { AppNotification } from './src/types/models';
+import { ChatScreen } from './src/screens/ChatScreen';
+import { AppUpdatePromptModal } from './src/components/AppUpdatePromptModal';
+import { AppNotification, AppUpdateRelease } from './src/types/models';
 import { subscribeUserNotifications } from './src/services/auditService';
+import { subscribeAppUpdateRelease } from './src/services/appUpdateService';
+import { subscribeChatMessages } from './src/services/chatService';
 import {
   InAppBannerEvent,
   initDeviceNotificationSystem,
@@ -31,7 +36,8 @@ import { useWifiSyncMonitor } from './src/services/syncService';
 import { COLORS } from './src/theme/colors';
 import { formatVnDate } from './src/utils/time';
 
-type TabKey = 'attendance' | 'schedule' | 'seasonal' | 'reports' | 'notifications' | 'account';
+type TabKey = 'attendance' | 'schedule' | 'seasonal' | 'chat' | 'reports' | 'notifications' | 'account';
+const LAST_CHAT_SEEN_KEY = '@staffflow_last_chat_seen_v1';
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -94,12 +100,20 @@ function MainShell() {
   const [selectedDate, setSelectedDate] = useState(formatVnDate());
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [activeBanner, setActiveBanner] = useState<InAppBannerEvent | null>(null);
+  const [updateRelease, setUpdateRelease] = useState<AppUpdateRelease | null>(null);
+  const [needsAppUpdate, setNeedsAppUpdate] = useState(false);
+  const [dismissedReleaseId, setDismissedReleaseId] = useState<string | null>(null);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
 
   // Always active even when logged out or on LoginScreen!
   useEffect(() => {
     void initDeviceNotificationSystem();
     const unsubBroadcast = subscribeGlobalBroadcastNotifications();
     const unsubManagerAct = subscribeManagerActivityNotifications();
+    const unsubAppUpdate = subscribeAppUpdateRelease((rel, needs) => {
+      setUpdateRelease(rel);
+      setNeedsAppUpdate(needs);
+    });
     let hideTimer: ReturnType<typeof setTimeout> | null = null;
     const unsubBanner = subscribeInAppBanner((ev) => {
       setActiveBanner(ev);
@@ -109,6 +123,7 @@ function MainShell() {
     return () => {
       unsubBroadcast();
       unsubManagerAct();
+      unsubAppUpdate();
       unsubBanner();
       if (hideTimer) clearTimeout(hideTimer);
     };
@@ -117,11 +132,55 @@ function MainShell() {
   useEffect(() => {
     if (!session) {
       setNotifications([]);
+      setUnreadChatCount(0);
       return;
     }
     void rememberDeviceRole(session.user.role);
-    return subscribeUserNotifications(session.user.id, setNotifications);
-  }, [session]);
+    const unsubNotif = subscribeUserNotifications(session.user.id, setNotifications);
+    const unsubChat = subscribeChatMessages((msgs) => {
+      if (activeTab === 'chat') {
+        setUnreadChatCount(0);
+        void AsyncStorage.setItem(LAST_CHAT_SEEN_KEY, new Date().toISOString()).catch(() => {});
+        return;
+      }
+      void AsyncStorage.getItem(LAST_CHAT_SEEN_KEY)
+        .then((lastSeen) => {
+          const count = msgs.filter(
+            (m) =>
+              m.senderUserId !== session.user.id &&
+              (!lastSeen || m.createdAt > lastSeen)
+          ).length;
+          setUnreadChatCount(count);
+        })
+        .catch(() => {});
+    });
+    return () => {
+      unsubNotif();
+      unsubChat();
+    };
+  }, [session, activeTab]);
+
+  const markChatSeen = () => {
+    setUnreadChatCount(0);
+    void AsyncStorage.setItem(LAST_CHAT_SEEN_KEY, new Date().toISOString()).catch(() => {});
+  };
+
+  const showUpdateModal = Boolean(
+    needsAppUpdate &&
+      updateRelease &&
+      dismissedReleaseId !== updateRelease.releaseId
+  );
+  const canDismissUpdate =
+    !updateRelease?.forceUpdate || session?.user.role === 'manager';
+
+  const globalUpdateModal = (
+    <AppUpdatePromptModal
+      visible={showUpdateModal}
+      release={updateRelease}
+      canDismiss={canDismissUpdate}
+      onDismiss={() => setDismissedReleaseId(updateRelease?.releaseId ?? null)}
+    />
+  );
 
   const floatingBanner = activeBanner ? (
     <TouchableOpacity
@@ -158,6 +217,7 @@ function MainShell() {
       <View style={{ flex: 1 }}>
         <LoginScreen />
         {floatingBanner}
+        {globalUpdateModal}
       </View>
     );
   }
@@ -184,6 +244,7 @@ function MainShell() {
           },
         ]
       : []),
+    { key: 'chat', label: 'Trò chuyện', icon: 'chatbubbles-outline', activeIcon: 'chatbubbles' },
     { key: 'reports', label: 'Báo cáo', icon: 'bar-chart-outline', activeIcon: 'bar-chart' },
     { key: 'notifications', label: 'Thông báo', icon: 'notifications-outline', activeIcon: 'notifications' },
     { key: 'account', label: 'Tài khoản', icon: 'person-outline', activeIcon: 'person' },
@@ -192,6 +253,7 @@ function MainShell() {
   return (
     <SafeAreaView style={styles.shell} edges={['top', 'bottom']}>
       {floatingBanner}
+      {globalUpdateModal}
       {/* Top App Bar — SyncStatusPill isolated so network events NEVER re-render tabs */}
       <View style={styles.topBar}>
         <View style={styles.topLeft}>
@@ -229,6 +291,7 @@ function MainShell() {
             onChangeDate={setSelectedDate}
           />
         ) : null}
+        {activeTab === 'chat' ? <ChatScreen onMarkSeen={markChatSeen} /> : null}
         {activeTab === 'reports' ? <ReportsScreen /> : null}
         {activeTab === 'notifications' ? (
           <NotificationsScreen
@@ -246,27 +309,39 @@ function MainShell() {
       <View style={styles.tabBar}>
         {tabs.map((t) => {
           const active = activeTab === t.key;
+          const badgeVal =
+            t.key === 'notifications'
+              ? unreadCount
+              : t.key === 'chat'
+                ? unreadChatCount
+                : 0;
           return (
             <TouchableOpacity
               key={t.key}
               style={styles.tabItem}
-              onPress={() => setActiveTab(t.key)}
+              onPress={() => {
+                setActiveTab(t.key);
+                if (t.key === 'chat') markChatSeen();
+              }}
             >
               <View style={styles.iconBox}>
                 <Ionicons
                   name={active ? t.activeIcon : t.icon}
-                  size={22}
+                  size={21}
                   color={active ? COLORS.primary : COLORS.textMuted}
                 />
-                {t.key === 'notifications' && unreadCount > 0 ? (
+                {badgeVal > 0 ? (
                   <View style={styles.badge}>
                     <Text style={styles.badgeText}>
-                      {unreadCount > 9 ? '9+' : unreadCount}
+                      {badgeVal > 9 ? '9+' : badgeVal}
                     </Text>
                   </View>
                 ) : null}
               </View>
-              <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
+              <Text
+                style={[styles.tabLabel, active && styles.tabLabelActive]}
+                numberOfLines={1}
+              >
                 {t.label}
               </Text>
             </TouchableOpacity>
@@ -423,7 +498,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   tabLabel: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '600',
     color: COLORS.textMuted,
     marginTop: 2,

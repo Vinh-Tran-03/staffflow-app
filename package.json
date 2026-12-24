@@ -1,6 +1,6 @@
 {
   "name": "staffflow-app",
-  "version": "0.0.10",
+  "version": "0.0.11",
   "main": "index.ts",
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

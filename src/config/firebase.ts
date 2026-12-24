@@ -180,4 +180,5 @@ export const COLLECTIONS = {
   SEASONAL_EDIT_REQUESTS: 'seasonal_edit_requests',
   SYSTEM_CONFIG: 'system_config',
   BIOMETRIC_PROFILES: 'biometric_profiles',
+  CHAT_MESSAGES: 'chat_messages',
 } as const;

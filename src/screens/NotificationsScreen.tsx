@@ -12,11 +12,14 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
-import { AppNotification } from '../types/models';
+import { AppNotification, AttendanceAnomalySummary } from '../types/models';
 import {
+  createNotification,
   markAllNotificationsRead,
   markNotificationRead,
 } from '../services/auditService';
+import { scanMonthAttendanceAnomalies } from '../services/attendanceMonitorService';
+import { subscribeEmployees } from '../services/authService';
 import {
   ScheduleBroadcastConfig,
   getWebNotificationPermission,
@@ -25,7 +28,7 @@ import {
   subscribeGlobalBroadcastNotifications,
 } from '../services/broadcastNotificationService';
 import { COLORS, SHADOWS } from '../theme/colors';
-import { formatVnDateTime } from '../utils/time';
+import { formatVnDate, formatVnDateTime } from '../utils/time';
 
 function showAlert(title: string, message: string) {
   if (Platform.OS === 'web') {
@@ -54,9 +57,15 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
   const [bcBusy, setBcBusy] = useState(false);
   const [webPerm, setWebPerm] = useState(getWebNotificationPermission());
 
+  // Automatic attendance discipline monitor (Manager)
+  const currentMonth = formatVnDate().slice(0, 7);
+  const [anomalies, setAnomalies] = useState<AttendanceAnomalySummary[]>([]);
+  const [scanningAnomalies, setScanningAnomalies] = useState(false);
+  const [empUserIdMap, setEmpUserIdMap] = useState<Record<string, string>>({});
+
   useEffect(() => {
     if (!isManager) return;
-    return subscribeGlobalBroadcastNotifications((cfg) => {
+    const unsubBc = subscribeGlobalBroadcastNotifications((cfg) => {
       if (!cfg) return;
       setBcConfig(cfg);
       setBcEnabled(cfg.enabled);
@@ -64,11 +73,67 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
       setBcTitle(cfg.title);
       setBcMessage(cfg.message);
     });
-  }, [isManager]);
+    const unsubEmp = subscribeEmployees((emps) => {
+      const map: Record<string, string> = {};
+      emps.forEach((e) => {
+        map[e.id] = e.userId;
+      });
+      setEmpUserIdMap(map);
+    });
+
+    setScanningAnomalies(true);
+    void scanMonthAttendanceAnomalies(currentMonth, true)
+      .then((list) => setAnomalies(list))
+      .catch(() => {})
+      .finally(() => setScanningAnomalies(false));
+
+    return () => {
+      unsubBc();
+      unsubEmp();
+    };
+  }, [isManager, currentMonth]);
 
   if (!session) return null;
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
+
+  const handleRescanAnomalies = async () => {
+    setScanningAnomalies(true);
+    try {
+      const list = await scanMonthAttendanceAnomalies(currentMonth, true);
+      setAnomalies(list);
+      showAlert(
+        'Đã hoàn tất quét tự động',
+        list.length > 0
+          ? `Phát hiện ${list.length} nhân viên thường xuyên đi trễ, về sớm hoặc thiếu chấm công trong tháng này.`
+          : 'Không phát hiện nhân viên nào vi phạm chấm công thường xuyên trong tháng này.'
+      );
+    } catch {
+      showAlert('Lỗi', 'Không thể quét dữ liệu chấm công lúc này.');
+    } finally {
+      setScanningAnomalies(false);
+    }
+  };
+
+  const handleRemindEmployee = async (item: AttendanceAnomalySummary) => {
+    const userId = empUserIdMap[item.employeeId];
+    if (!userId) {
+      showAlert('Không tìm thấy tài khoản', `Chưa liên kết tài khoản cho ${item.employeeName}.`);
+      return;
+    }
+    try {
+      await createNotification({
+        recipientUserId: userId,
+        type: 'attendance_alert',
+        title: 'Nhắc nhở kỷ luật chấm công từ Quản lý',
+        message: `Tháng ${item.month.slice(5)}/${item.month.slice(0, 4)}: Bạn đã đi trễ ${item.lateCount} lần, về sớm ${item.earlyLeaveCount} lần, thiếu chấm công ${item.missingPunchCount} lần. Vui lòng chú ý chấm công đúng giờ.`,
+        relatedDate: item.latestViolationDate,
+      });
+      showAlert('Đã gửi nhắc nhở', `Đã gửi thông báo nhắc nhở đến ${item.employeeName}.`);
+    } catch {
+      showAlert('Lỗi', 'Không thể gửi nhắc nhở lúc này.');
+    }
+  };
 
   const handleEnableWebNotif = async () => {
     const res = await requestWebNotificationPermission();
@@ -105,6 +170,8 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
   };
 
   const getIcon = (type: AppNotification['type']): keyof typeof Ionicons.glyphMap => {
+    if (type === 'app_update') return 'cloud-download-outline';
+    if (type === 'chat_message') return 'chatbubbles-outline';
     if (type.startsWith('schedule')) return 'calendar-outline';
     if (type === 'attendance_alert') return 'warning-outline';
     if (type.startsWith('attendance')) return 'finger-print-outline';
@@ -209,6 +276,84 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
               <Text style={styles.bcSendText}>Phát thông báo ngay</Text>
             </TouchableOpacity>
           </View>
+        </View>
+      ) : null}
+
+      {/* Manager Automatic Attendance Discipline Monitor */}
+      {isManager ? (
+        <View style={styles.monitorCard}>
+          <View style={styles.monitorHeader}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <Ionicons name="shield-checkmark-outline" size={20} color={COLORS.danger} />
+              <Text style={styles.monitorTitle}>
+                Theo dõi tự động chấm công (Tháng {currentMonth.slice(5)}/{currentMonth.slice(0, 4)})
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.rescanBtn}
+              onPress={handleRescanAnomalies}
+              disabled={scanningAnomalies}
+            >
+              <Ionicons name="refresh-outline" size={14} color={COLORS.primary} />
+              <Text style={styles.rescanBtnText}>
+                {scanningAnomalies ? 'Đang quét...' : 'Quét ngay'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={styles.monitorSub}>
+            Hệ thống tự động phát hiện và báo cho quản lý khi nhân viên thường xuyên đi trễ (≥2 lần), về sớm (≥2 lần) hoặc thiếu chấm công.
+          </Text>
+
+          {anomalies.length === 0 ? (
+            <View style={styles.monitorEmpty}>
+              <Ionicons name="checkmark-circle-outline" size={18} color={COLORS.success} />
+              <Text style={styles.monitorEmptyText}>
+                Chưa phát hiện nhân viên nào vi phạm chấm công thường xuyên trong tháng này.
+              </Text>
+            </View>
+          ) : (
+            anomalies.map((a) => (
+              <View key={a.employeeId} style={styles.anomalyRow}>
+                <View style={{ flex: 1 }}>
+                  <View style={styles.anomalyNameRow}>
+                    <Text style={styles.anomalyName}>
+                      {a.employeeName} ({a.employeeCode})
+                    </Text>
+                    <View
+                      style={[
+                        styles.sevBadge,
+                        a.severity === 'high'
+                          ? { backgroundColor: COLORS.dangerBg }
+                          : { backgroundColor: COLORS.warningBg },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.sevBadgeText,
+                          a.severity === 'high'
+                            ? { color: COLORS.dangerText }
+                            : { color: COLORS.warningText },
+                        ]}
+                      >
+                        {a.severity === 'high' ? 'Cảnh báo cao' : 'Cần theo dõi'}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.anomalyStats}>
+                    Đi trễ: {a.lateCount} lần ({a.totalLateMinutes}p) • Về sớm: {a.earlyLeaveCount} lần ({a.totalEarlyMinutes}p)
+                    {a.missingPunchCount > 0 ? ` • Thiếu công: ${a.missingPunchCount} lần` : ''}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.remindBtn}
+                  onPress={() => handleRemindEmployee(a)}
+                >
+                  <Ionicons name="notifications-outline" size={14} color="#FFFFFF" />
+                  <Text style={styles.remindBtnText}>Nhắc nhở</Text>
+                </TouchableOpacity>
+              </View>
+            ))
+          )}
         </View>
       ) : null}
 
@@ -430,4 +575,108 @@ const styles = StyleSheet.create({
   unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.primary },
   itemMsg: { fontSize: 13, color: COLORS.textSecondary, marginTop: 3, lineHeight: 18 },
   itemTime: { fontSize: 11.5, color: COLORS.textMuted, marginTop: 6 },
+  monitorCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 16,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    marginBottom: 16,
+    ...SHADOWS.card,
+  },
+  monitorHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  monitorTitle: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    color: COLORS.dangerText,
+    flex: 1,
+  },
+  monitorSub: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 4,
+    lineHeight: 17,
+  },
+  rescanBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.primaryLight,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  rescanBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primary,
+  },
+  monitorEmpty: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 10,
+    backgroundColor: COLORS.successBg,
+    borderRadius: 10,
+    padding: 10,
+  },
+  monitorEmptyText: {
+    flex: 1,
+    fontSize: 12.5,
+    color: COLORS.successText,
+    fontWeight: '600',
+  },
+  anomalyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  anomalyNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  anomalyName: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: COLORS.text,
+  },
+  sevBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  sevBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  anomalyStats: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 3,
+  },
+  remindBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.danger,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 9,
+  },
+  remindBtnText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
 });
