@@ -13,11 +13,14 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { db, COLLECTIONS } from '../config/firebase';
 import {
   AttendanceAdjustment,
   AttendanceRecord,
   AttendanceStatus,
   BiometricProfile,
+  DailySchedule,
   EmployeeProfile,
 } from '../types/models';
 import {
@@ -38,9 +41,11 @@ import {
   verifyEmployeeFingerprint,
 } from '../services/biometricService';
 import { subscribeEmployees } from '../services/authService';
+import { resolveScheduleDisplayImage } from '../services/scheduleService';
 import { COLORS, SHADOWS } from '../theme/colors';
 import { AttendanceStatusBadge } from '../components/StatusBadge';
 import { FaceIdScannerModal } from '../components/FaceIdScannerModal';
+import { ScheduleImageViewerModal } from '../components/ScheduleImageViewerModal';
 import {
   formatDisplayDate,
   formatMinutesToHours,
@@ -96,6 +101,8 @@ export function AttendanceScreen({ selectedDate, onChangeDate }: Props) {
     | { kind: 'enroll' }
     | { kind: 'punch'; rec: AttendanceRecord; action: 'in' | 'out' }
   >(null);
+  const [publishedSchedule, setPublishedSchedule] = useState<DailySchedule | null>(null);
+  const [scheduleImgViewerOpen, setScheduleImgViewerOpen] = useState(false);
 
   const selectedMonth = selectedDate.slice(0, 7);
 
@@ -110,12 +117,20 @@ export function AttendanceScreen({ selectedDate, onChangeDate }: Props) {
     const unsubAdj = subscribeAdjustments(empFilter, setAdjustments);
     const unsubEmp = isManager ? subscribeEmployees(setEmployees) : () => {};
     const unsubBio = subscribeBiometricProfile(session.employee.id, setBiometricProfile);
+    const unsubSched = onSnapshot(
+      doc(db, COLLECTIONS.SCHEDULES, selectedDate),
+      (snap) => {
+        setPublishedSchedule(snap.exists() ? (snap.data() as DailySchedule) : null);
+      },
+      () => setPublishedSchedule(null)
+    );
     return () => {
       unsubDay();
       unsubMonth();
       unsubAdj();
       unsubEmp();
       unsubBio();
+      unsubSched();
     };
   }, [session, isManager, selectedDate, selectedMonth, viewMode]);
 
@@ -350,6 +365,57 @@ export function AttendanceScreen({ selectedDate, onChangeDate }: Props) {
           ))}
         </View>
       </View>
+
+      {/* Quick Tap Button to View Published Schedule Image */}
+      {(() => {
+        const pubImg =
+          publishedSchedule?.status === 'published'
+            ? resolveScheduleDisplayImage(publishedSchedule)
+            : { uri: null, source: null };
+        if (!pubImg.uri) return null;
+        return (
+          <>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => setScheduleImgViewerOpen(true)}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                backgroundColor: COLORS.primaryLight,
+                borderWidth: 1,
+                borderColor: COLORS.primaryBorder,
+                borderRadius: 14,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                marginBottom: 12,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                <Ionicons name="image-outline" size={20} color={COLORS.primary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13.5, fontWeight: '800', color: COLORS.primaryDark }}>
+                    Xem ảnh lịch đã công bố ({formatDisplayDate(selectedDate)})
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: COLORS.textSecondary, marginTop: 1 }}>
+                    Nhấn để mở toàn màn hình & phóng to lịch trực toàn đội
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="expand-outline" size={18} color={COLORS.primary} />
+            </TouchableOpacity>
+
+            <ScheduleImageViewerModal
+              visible={scheduleImgViewerOpen}
+              imageUri={pubImg.uri}
+              date={selectedDate}
+              version={publishedSchedule?.version}
+              source={pubImg.source}
+              onClose={() => setScheduleImgViewerOpen(false)}
+            />
+          </>
+        );
+      })()}
 
       {/* Biometric Registration Bar (FaceNet512 + Fingerprint) */}
       <View style={styles.bioCard}>

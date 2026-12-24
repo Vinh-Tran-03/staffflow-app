@@ -15,11 +15,70 @@ import {
   AuthSession,
   SeasonalEditRequest,
   SeasonalRegistration,
+  SeasonalVisibilityConfig,
 } from '../types/models';
 import { generateId } from '../utils/crypto';
 import { formatDisplayDate, parseShiftTimeRanges } from '../utils/time';
 import { compareByExcelOrder } from '../utils/employeeOrder';
-import { createNotification, notifyManagers } from './auditService';
+import { createNotification, notifyManagers, writeAuditLog } from './auditService';
+
+const SEASONAL_SETTINGS_DOC_ID = 'seasonal_settings';
+
+export function subscribeSeasonalVisibilityConfig(
+  callback: (cfg: SeasonalVisibilityConfig) => void
+): () => void {
+  return onSnapshot(
+    doc(db, COLLECTIONS.SYSTEM_CONFIG, SEASONAL_SETTINGS_DOC_ID),
+    (snap) => {
+      if (!snap.exists()) {
+        callback({
+          allowSeasonalViewAll: false,
+          updatedBy: '',
+          updatedAt: '',
+        });
+        return;
+      }
+      const data = snap.data() as Partial<SeasonalVisibilityConfig>;
+      callback({
+        allowSeasonalViewAll: Boolean(data.allowSeasonalViewAll),
+        updatedBy: data.updatedBy || '',
+        updatedAt: data.updatedAt || '',
+      });
+    },
+    () =>
+      callback({
+        allowSeasonalViewAll: false,
+        updatedBy: '',
+        updatedAt: '',
+      })
+  );
+}
+
+export async function setSeasonalViewAllPermission(params: {
+  actor: AuthSession;
+  allowSeasonalViewAll: boolean;
+}): Promise<SeasonalVisibilityConfig> {
+  if (params.actor.user.role !== 'manager') {
+    throw new Error('Chỉ quản lý mới có quyền bật/tắt chế độ xem lịch toàn đội thời vụ.');
+  }
+  const payload: SeasonalVisibilityConfig = {
+    allowSeasonalViewAll: params.allowSeasonalViewAll,
+    updatedBy: params.actor.employee.fullName,
+    updatedAt: new Date().toISOString(),
+  };
+  await setDoc(doc(db, COLLECTIONS.SYSTEM_CONFIG, SEASONAL_SETTINGS_DOC_ID), payload);
+  void writeAuditLog({
+    actorUserId: params.actor.user.id,
+    actorName: params.actor.employee.fullName,
+    action: 'TOGGLE_SEASONAL_VIEW_ALL',
+    targetType: 'system_config',
+    targetId: SEASONAL_SETTINGS_DOC_ID,
+    afterSummary: params.allowSeasonalViewAll
+      ? 'Bật: NV thời vụ được xem lịch tất cả NV thời vụ (Chỉ xem)'
+      : 'Tắt: NV thời vụ chỉ xem lịch cá nhân',
+  }).catch(() => {});
+  return payload;
+}
 
 export const SELF_EDIT_WINDOW_MS = 60 * 60 * 1000; // 1 hour (60 minutes)
 

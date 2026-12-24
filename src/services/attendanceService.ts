@@ -22,6 +22,7 @@ import {
   formatVnTime,
 } from '../utils/time';
 import { createNotification, notifyManagers, writeAuditLog } from './auditService';
+import { evaluateEmployeeAttendancePattern } from './attendanceMonitorService';
 
 export async function checkInShift(
   record: AttendanceRecord,
@@ -90,7 +91,17 @@ export async function checkInShift(
     }),
   ]).catch(() => {});
 
-  void writePromise.catch(() => {});
+  void writePromise
+    .then(() => {
+      if (finalRecord.lateMinutes > 0) {
+        return evaluateEmployeeAttendancePattern({
+          employeeId: record.employeeId,
+          date: record.date,
+        });
+      }
+      return undefined;
+    })
+    .catch(() => {});
   return finalRecord;
 }
 
@@ -163,7 +174,17 @@ export async function checkOutShift(
     }),
   ]).catch(() => {});
 
-  void writePromise.catch(() => {});
+  void writePromise
+    .then(() => {
+      if (finalRecord.earlyLeaveMinutes > 0) {
+        return evaluateEmployeeAttendancePattern({
+          employeeId: record.employeeId,
+          date: record.date,
+        });
+      }
+      return undefined;
+    })
+    .catch(() => {});
   return finalRecord;
 }
 
