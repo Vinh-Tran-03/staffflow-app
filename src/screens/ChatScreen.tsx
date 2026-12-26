@@ -22,7 +22,7 @@ import {
   DEFAULT_WEB_UPDATE_URL,
   isNewerVersion,
 } from '../config/appVersion';
-import { ChatMessage } from '../types/models';
+import { ChatMessage, DirectMessage } from '../types/models';
 import {
   deleteChatMessage,
   sendManagerUpdateRequestInChat,
@@ -30,6 +30,7 @@ import {
   subscribeChatMessages,
 } from '../services/chatService';
 import { performAutoUpdate } from '../services/appUpdateService';
+import { DirectChatPanel } from '../components/DirectChatPanel';
 import { COLORS, SHADOWS } from '../theme/colors';
 import { formatVnDateTime } from '../utils/time';
 
@@ -46,17 +47,19 @@ function suggestNextVersion(current: string): string {
   if (parts.length === 3) {
     return `${parts[0]}.${parts[1]}.${parts[2] + 1}`;
   }
-  return '0.0.12';
+  return '0.0.13';
 }
 
 interface Props {
   onMarkSeen?: () => void;
+  directMessages?: DirectMessage[];
 }
 
-export function ChatScreen({ onMarkSeen }: Props) {
+export function ChatScreen({ onMarkSeen, directMessages = [] }: Props) {
   const { session } = useAuth();
   const isManager = session?.user.role === 'manager';
 
+  const [chatMode, setChatMode] = useState<'team' | 'direct'>('team');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
@@ -210,14 +213,74 @@ export function ChatScreen({ onMarkSeen }: Props) {
         ) : null}
       </View>
 
-      {/* Message Feed */}
-      <ScrollView
-        ref={scrollRef}
-        style={styles.feed}
-        contentContainerStyle={styles.feedContent}
-        showsVerticalScrollIndicator
-        persistentScrollbar
-      >
+      {/* Mode Switcher: Team Chat vs 1-on-1 Direct Messaging */}
+      <View style={styles.modeBar}>
+        <TouchableOpacity
+          style={[styles.modeBtn, chatMode === 'team' && styles.modeBtnActive]}
+          onPress={() => setChatMode('team')}
+        >
+          <Ionicons
+            name={chatMode === 'team' ? 'people' : 'people-outline'}
+            size={15}
+            color={chatMode === 'team' ? '#FFFFFF' : COLORS.textSecondary}
+          />
+          <Text
+            style={[
+              styles.modeBtnText,
+              chatMode === 'team' && styles.modeBtnTextActive,
+            ]}
+          >
+            Trò chuyện chung
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.modeBtn, chatMode === 'direct' && styles.modeBtnActive]}
+          onPress={() => setChatMode('direct')}
+        >
+          <Ionicons
+            name={chatMode === 'direct' ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
+            size={15}
+            color={chatMode === 'direct' ? '#FFFFFF' : COLORS.textSecondary}
+          />
+          <Text
+            style={[
+              styles.modeBtnText,
+              chatMode === 'direct' && styles.modeBtnTextActive,
+            ]}
+          >
+            Nhắn tin riêng (1-1)
+          </Text>
+          {directMessages.filter(
+            (m) => m.recipientUserId === session.user.id && !m.isRead
+          ).length > 0 ? (
+            <View style={styles.modeBadge}>
+              <Text style={styles.modeBadgeText}>
+                {directMessages.filter(
+                  (m) => m.recipientUserId === session.user.id && !m.isRead
+                ).length > 9
+                  ? '9+'
+                  : directMessages.filter(
+                      (m) => m.recipientUserId === session.user.id && !m.isRead
+                    ).length}
+              </Text>
+            </View>
+          ) : null}
+        </TouchableOpacity>
+      </View>
+
+      {chatMode === 'direct' ? (
+        <DirectChatPanel messages={directMessages} />
+      ) : (
+        <>
+          {/* Message Feed */}
+          <ScrollView
+            ref={scrollRef}
+            style={styles.feed}
+            contentContainerStyle={styles.feedContent}
+            showsVerticalScrollIndicator
+            persistentScrollbar
+          >
         {messages.length === 0 ? (
           <View style={styles.emptyCard}>
             <Ionicons name="chatbubbles-outline" size={42} color={COLORS.textMuted} />
@@ -424,6 +487,8 @@ export function ChatScreen({ onMarkSeen }: Props) {
           <Ionicons name="send" size={18} color="#FFFFFF" />
         </TouchableOpacity>
       </View>
+        </>
+      )}
 
       {/* Manager Send Update Request Modal */}
       <Modal
@@ -581,6 +646,54 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12.5,
     fontWeight: '700',
+  },
+  modeBar: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: COLORS.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  modeBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  modeBtnActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  modeBtnText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  modeBtnTextActive: {
+    color: '#FFFFFF',
+  },
+  modeBadge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: COLORS.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  modeBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
   },
   feed: {
     flex: 1,

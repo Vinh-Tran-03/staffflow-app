@@ -219,7 +219,8 @@ export type NotificationType =
   | 'adjustment_reviewed'
   | 'account_updated'
   | 'app_update'
-  | 'chat_message';
+  | 'chat_message'
+  | 'direct_message';
 
 export interface AppNotification {
   id: string;
@@ -250,6 +251,20 @@ export interface ChatMessage {
   webUrl?: string;
   changelog?: string;
   forceUpdate?: boolean;
+  createdAt: string;
+}
+
+export interface DirectMessage {
+  id: string;
+  conversationId: string;
+  senderUserId: string;
+  senderEmployeeId: string;
+  senderName: string;
+  recipientUserId: string;
+  recipientEmployeeId: string;
+  recipientName: string;
+  text: string;
+  isRead: boolean;
   createdAt: string;
 }
 

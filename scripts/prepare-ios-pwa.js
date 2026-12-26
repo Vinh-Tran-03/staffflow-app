@@ -28,7 +28,7 @@ const manifest = {
   start_url: './',
   scope: './',
   display: 'standalone',
-  orientation: 'portrait',
+  orientation: 'any',
   background_color: '#F8FAFC',
   theme_color: '#1D4ED8',
   icons: [
@@ -43,7 +43,7 @@ fs.writeFileSync(
 );
 
 // 4. Write lightweight Service Worker (network-first so updates appear immediately)
-const swCode = `const CACHE_NAME = 'staffflow-ios-pwa-v0.0.9';
+const swCode = `const CACHE_NAME = 'staffflow-ios-pwa-v0.0.12';
 self.addEventListener('install', (event) => {
   self.skipWaiting();
 });

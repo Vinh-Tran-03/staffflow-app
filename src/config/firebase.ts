@@ -181,4 +181,5 @@ export const COLLECTIONS = {
   SYSTEM_CONFIG: 'system_config',
   BIOMETRIC_PROFILES: 'biometric_profiles',
   CHAT_MESSAGES: 'chat_messages',
+  DIRECT_MESSAGES: 'direct_messages',
 } as const;

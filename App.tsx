@@ -5,6 +5,8 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
+  ScrollView,
+  useWindowDimensions,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -20,10 +22,11 @@ import { AccountScreen } from './src/screens/AccountScreen';
 import { SeasonalScreen } from './src/screens/SeasonalScreen';
 import { ChatScreen } from './src/screens/ChatScreen';
 import { AppUpdatePromptModal } from './src/components/AppUpdatePromptModal';
-import { AppNotification, AppUpdateRelease } from './src/types/models';
+import { AppNotification, AppUpdateRelease, DirectMessage } from './src/types/models';
 import { subscribeUserNotifications } from './src/services/auditService';
 import { subscribeAppUpdateRelease } from './src/services/appUpdateService';
 import { subscribeChatMessages } from './src/services/chatService';
+import { subscribeUserDirectMessages } from './src/services/directChatService';
 import {
   InAppBannerEvent,
   initDeviceNotificationSystem,
@@ -96,9 +99,13 @@ function SyncStatusPill() {
 
 function MainShell() {
   const { session, loading } = useAuth();
+  const { width, height } = useWindowDimensions();
+  const isLandscape = width > height;
+
   const [activeTab, setActiveTab] = useState<TabKey>('attendance');
   const [selectedDate, setSelectedDate] = useState(formatVnDate());
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [directMessages, setDirectMessages] = useState<DirectMessage[]>([]);
   const [activeBanner, setActiveBanner] = useState<InAppBannerEvent | null>(null);
   const [updateRelease, setUpdateRelease] = useState<AppUpdateRelease | null>(null);
   const [needsAppUpdate, setNeedsAppUpdate] = useState(false);
@@ -132,11 +139,13 @@ function MainShell() {
   useEffect(() => {
     if (!session) {
       setNotifications([]);
+      setDirectMessages([]);
       setUnreadChatCount(0);
       return;
     }
     void rememberDeviceRole(session.user.role);
     const unsubNotif = subscribeUserNotifications(session.user.id, setNotifications);
+    const unsubDirect = subscribeUserDirectMessages(session.user.id, setDirectMessages);
     const unsubChat = subscribeChatMessages((msgs) => {
       if (activeTab === 'chat') {
         setUnreadChatCount(0);
@@ -156,6 +165,7 @@ function MainShell() {
     });
     return () => {
       unsubNotif();
+      unsubDirect();
       unsubChat();
     };
   }, [session, activeTab]);
@@ -223,6 +233,11 @@ function MainShell() {
   }
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const unreadDirectCount = directMessages.filter(
+    (m) => m.recipientUserId === session.user.id && !m.isRead
+  ).length;
+  const totalUnreadChat = unreadChatCount + unreadDirectCount;
+
   const showSeasonalTab =
     session.user.role === 'manager' || Boolean(session.employee.isSeasonal);
 
@@ -250,17 +265,110 @@ function MainShell() {
     { key: 'account', label: 'Tài khoản', icon: 'person-outline', activeIcon: 'person' },
   ];
 
+  const activeScreenContent = (
+    <View style={styles.body}>
+      {activeTab === 'attendance' ? (
+        <AttendanceScreen
+          selectedDate={selectedDate}
+          onChangeDate={setSelectedDate}
+        />
+      ) : null}
+      {activeTab === 'schedule' ? (
+        <ScheduleScreen
+          selectedDate={selectedDate}
+          onChangeDate={setSelectedDate}
+        />
+      ) : null}
+      {activeTab === 'seasonal' ? (
+        <SeasonalScreen
+          selectedDate={selectedDate}
+          onChangeDate={setSelectedDate}
+        />
+      ) : null}
+      {activeTab === 'chat' ? (
+        <ChatScreen
+          onMarkSeen={markChatSeen}
+          directMessages={directMessages}
+        />
+      ) : null}
+      {activeTab === 'reports' ? <ReportsScreen /> : null}
+      {activeTab === 'notifications' ? (
+        <NotificationsScreen
+          notifications={notifications}
+          onNavigateToDate={(date) => {
+            setSelectedDate(date);
+            setActiveTab('attendance');
+          }}
+        />
+      ) : null}
+      {activeTab === 'account' ? <AccountScreen /> : null}
+    </View>
+  );
+
+  const renderTabButton = (t: (typeof tabs)[number], railMode: boolean) => {
+    const active = activeTab === t.key;
+    const badgeVal =
+      t.key === 'notifications'
+        ? unreadCount
+        : t.key === 'chat'
+          ? totalUnreadChat
+          : 0;
+    return (
+      <TouchableOpacity
+        key={t.key}
+        style={[
+          railMode ? styles.railItem : styles.tabItem,
+          railMode && active && styles.railItemActive,
+        ]}
+        onPress={() => {
+          setActiveTab(t.key);
+          if (t.key === 'chat') markChatSeen();
+        }}
+      >
+        <View style={styles.iconBox}>
+          <Ionicons
+            name={active ? t.activeIcon : t.icon}
+            size={railMode ? 20 : 21}
+            color={active ? COLORS.primary : COLORS.textMuted}
+          />
+          {badgeVal > 0 ? (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>
+                {badgeVal > 9 ? '9+' : badgeVal}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+        <Text
+          style={[
+            styles.tabLabel,
+            active && styles.tabLabelActive,
+            railMode && styles.railLabel,
+          ]}
+          numberOfLines={1}
+        >
+          {t.label}
+        </Text>
+      </TouchableOpacity>
+    );
+  };
+
   return (
-    <SafeAreaView style={styles.shell} edges={['top', 'bottom']}>
+    <SafeAreaView
+      style={styles.shell}
+      edges={isLandscape ? ['top', 'bottom', 'left', 'right'] : ['top', 'bottom']}
+    >
       {floatingBanner}
       {globalUpdateModal}
       {/* Top App Bar — SyncStatusPill isolated so network events NEVER re-render tabs */}
-      <View style={styles.topBar}>
+      <View style={[styles.topBar, isLandscape && styles.topBarCompact]}>
         <View style={styles.topLeft}>
-          <View style={styles.topLogo}>
-            <Ionicons name="calendar" size={18} color="#FFFFFF" />
+          <View style={[styles.topLogo, isLandscape && styles.topLogoCompact]}>
+            <Ionicons name="calendar" size={isLandscape ? 15 : 18} color="#FFFFFF" />
           </View>
-          <Text style={styles.topBrand}>StaffFlow</Text>
+          <Text style={[styles.topBrand, isLandscape && styles.topBrandCompact]}>
+            StaffFlow
+          </Text>
         </View>
 
         <View style={styles.topRight}>
@@ -271,83 +379,27 @@ function MainShell() {
         </View>
       </View>
 
-      {/* Mount ONLY active tab to prevent Android memory/OOM & concurrent Firestore listener overload */}
-      <View style={styles.body}>
-        {activeTab === 'attendance' ? (
-          <AttendanceScreen
-            selectedDate={selectedDate}
-            onChangeDate={setSelectedDate}
-          />
-        ) : null}
-        {activeTab === 'schedule' ? (
-          <ScheduleScreen
-            selectedDate={selectedDate}
-            onChangeDate={setSelectedDate}
-          />
-        ) : null}
-        {activeTab === 'seasonal' ? (
-          <SeasonalScreen
-            selectedDate={selectedDate}
-            onChangeDate={setSelectedDate}
-          />
-        ) : null}
-        {activeTab === 'chat' ? <ChatScreen onMarkSeen={markChatSeen} /> : null}
-        {activeTab === 'reports' ? <ReportsScreen /> : null}
-        {activeTab === 'notifications' ? (
-          <NotificationsScreen
-            notifications={notifications}
-            onNavigateToDate={(date) => {
-              setSelectedDate(date);
-              setActiveTab('attendance');
-            }}
-          />
-        ) : null}
-        {activeTab === 'account' ? <AccountScreen /> : null}
-      </View>
-
-      {/* Mobile Bottom Tab Bar */}
-      <View style={styles.tabBar}>
-        {tabs.map((t) => {
-          const active = activeTab === t.key;
-          const badgeVal =
-            t.key === 'notifications'
-              ? unreadCount
-              : t.key === 'chat'
-                ? unreadChatCount
-                : 0;
-          return (
-            <TouchableOpacity
-              key={t.key}
-              style={styles.tabItem}
-              onPress={() => {
-                setActiveTab(t.key);
-                if (t.key === 'chat') markChatSeen();
-              }}
-            >
-              <View style={styles.iconBox}>
-                <Ionicons
-                  name={active ? t.activeIcon : t.icon}
-                  size={21}
-                  color={active ? COLORS.primary : COLORS.textMuted}
-                />
-                {badgeVal > 0 ? (
-                  <View style={styles.badge}>
-                    <Text style={styles.badgeText}>
-                      {badgeVal > 9 ? '9+' : badgeVal}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text
-                style={[styles.tabLabel, active && styles.tabLabelActive]}
-                numberOfLines={1}
-              >
-                {t.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+      {isLandscape ? (
+        /* Landscape Mode: Left vertical navigation rail + full-height content */
+        <View style={styles.landscapeRow}>
+          <ScrollView
+            style={styles.sideRail}
+            contentContainerStyle={styles.sideRailContent}
+            showsVerticalScrollIndicator={false}
+          >
+            {tabs.map((t) => renderTabButton(t, true))}
+          </ScrollView>
+          {activeScreenContent}
+        </View>
+      ) : (
+        /* Portrait Mode: Content + Bottom Tab Bar */
+        <>
+          {activeScreenContent}
+          <View style={styles.tabBar}>
+            {tabs.map((t) => renderTabButton(t, false))}
+          </View>
+        </>
+      )}
     </SafeAreaView>
   );
 }
@@ -410,6 +462,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  topBarCompact: {
+    height: 44,
+    paddingHorizontal: 12,
+  },
   topLeft: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -423,15 +479,53 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  topLogoCompact: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+  },
   topBrand: {
     fontSize: 18,
     fontWeight: '800',
     color: COLORS.text,
   },
+  topBrandCompact: {
+    fontSize: 15.5,
+  },
   topRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  landscapeRow: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  sideRail: {
+    width: 82,
+    flexGrow: 0,
+    backgroundColor: COLORS.surface,
+    borderRightWidth: 1,
+    borderRightColor: COLORS.border,
+  },
+  sideRailContent: {
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    gap: 4,
+  },
+  railItem: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    borderRadius: 10,
+  },
+  railItemActive: {
+    backgroundColor: COLORS.primaryLight,
+  },
+  railLabel: {
+    fontSize: 9.5,
+    textAlign: 'center',
   },
   syncPill: {
     flexDirection: 'row',

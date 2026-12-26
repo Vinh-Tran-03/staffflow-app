@@ -9,6 +9,7 @@ import {
   Easing,
   Platform,
   ActivityIndicator,
+  useWindowDimensions,
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
@@ -34,6 +35,13 @@ export function FaceIdScannerModal({
   onCapture,
   onClose,
 }: Props) {
+  const { width, height } = useWindowDimensions();
+  const isLandscape = width > height;
+  const circleDim = isLandscape
+    ? Math.max(150, Math.min(200, Math.floor(height * 0.44)))
+    : CIRCLE_SIZE;
+  const ringRad = Math.round(circleDim / 2 + 13);
+
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView | null>(null);
   const webVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -234,7 +242,7 @@ export function FaceIdScannerModal({
 
   const sweepTranslateY = scanAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [-CIRCLE_SIZE / 2 + 12, CIRCLE_SIZE / 2 - 12],
+    outputRange: [-circleDim / 2 + 12, circleDim / 2 - 12],
   });
 
   const islandColor =
@@ -299,12 +307,17 @@ export function FaceIdScannerModal({
 
         {/* Center TrueDepth Circular Face ID Scanner with 36 Radial Ticks */}
         <View style={styles.scannerStage}>
-          <View style={styles.ringContainer}>
+          <View
+            style={[
+              styles.ringContainer,
+              { width: ringRad * 2, height: ringRad * 2 },
+            ]}
+          >
             {Array.from({ length: TICK_COUNT }).map((_, idx) => {
               const angleDeg = (idx * 360) / TICK_COUNT - 90;
               const rad = (angleDeg * Math.PI) / 180;
-              const cx = RING_RADIUS + Math.cos(rad) * RING_RADIUS;
-              const cy = RING_RADIUS + Math.sin(rad) * RING_RADIUS;
+              const cx = ringRad + Math.cos(rad) * ringRad;
+              const cy = ringRad + Math.sin(rad) * ringRad;
               const lit =
                 phase === 'success' ||
                 phase === 'error' ||
@@ -339,6 +352,11 @@ export function FaceIdScannerModal({
             <View
               style={[
                 styles.circleViewport,
+                {
+                  width: circleDim,
+                  height: circleDim,
+                  borderRadius: circleDim / 2,
+                },
                 phase === 'success' && { borderColor: '#30D158' },
                 phase === 'error' && { borderColor: '#FF453A' },
               ]}

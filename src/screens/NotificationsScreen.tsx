@@ -172,6 +172,7 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
   const getIcon = (type: AppNotification['type']): keyof typeof Ionicons.glyphMap => {
     if (type === 'app_update') return 'cloud-download-outline';
     if (type === 'chat_message') return 'chatbubbles-outline';
+    if (type === 'direct_message') return 'chatbubble-ellipses-outline';
     if (type.startsWith('schedule')) return 'calendar-outline';
     if (type === 'attendance_alert') return 'warning-outline';
     if (type.startsWith('attendance')) return 'finger-print-outline';
