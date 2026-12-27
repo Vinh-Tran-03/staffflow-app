@@ -31,6 +31,7 @@ import {
   AppUpdateRelease,
   CallSession,
   DirectMessage,
+  UninstallRequest,
 } from './src/types/models';
 import { subscribeUserNotifications } from './src/services/auditService';
 import { subscribeAppUpdateRelease } from './src/services/appUpdateService';
@@ -41,6 +42,7 @@ import {
   activateUninstallProtection,
   checkUninstallProtectionActive,
   isAndroidGuardSupported,
+  subscribeMyUninstallRequests,
 } from './src/services/uninstallGuardService';
 import {
   InAppBannerEvent,
@@ -52,6 +54,7 @@ import {
   subscribeInAppBanner,
   subscribeManagerActivityNotifications,
 } from './src/services/broadcastNotificationService';
+import { initWebAudioUnlock } from './src/utils/ringtone';
 import { useWifiSyncMonitor } from './src/services/syncService';
 import { COLORS } from './src/theme/colors';
 import { formatVnDate } from './src/utils/time';
@@ -114,16 +117,25 @@ function SyncStatusPill() {
   );
 }
 
+function isAppInBackground(): boolean {
+  if (Platform.OS === 'web') {
+    return typeof document !== 'undefined' && Boolean(document.hidden);
+  }
+  return AppState.currentState !== 'active';
+}
+
 function MainShell() {
   const { session, loading } = useAuth();
   const { width, height } = useWindowDimensions();
-  const isLandscape = width > height;
+  // Require width >= 560 so opening a portrait mobile Web keyboard (which shrinks height) NEVER flips isLandscape!
+  const isLandscape = width > height && width >= 560;
 
   const [activeTab, setActiveTab] = useState<TabKey>('attendance');
   const [selectedDate, setSelectedDate] = useState(formatVnDate());
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [directMessages, setDirectMessages] = useState<DirectMessage[]>([]);
   const [activeCalls, setActiveCalls] = useState<CallSession[]>([]);
+  const [myUninstallReqs, setMyUninstallReqs] = useState<UninstallRequest[]>([]);
   const [dismissedCallId, setDismissedCallId] = useState<string | null>(null);
   const [activeBanner, setActiveBanner] = useState<InAppBannerEvent | null>(null);
   const [updateRelease, setUpdateRelease] = useState<AppUpdateRelease | null>(null);
@@ -131,15 +143,24 @@ function MainShell() {
   const [dismissedReleaseId, setDismissedReleaseId] = useState<string | null>(null);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const [guardActive, setGuardActive] = useState(true);
+  const [guardChecked, setGuardChecked] = useState(!isAndroidGuardSupported());
+  const [guardActive, setGuardActive] = useState(!isAndroidGuardSupported());
 
   const activeTabRef = useRef<TabKey>(activeTab);
   activeTabRef.current = activeTab;
   const knownTeamIdsRef = useRef<Set<string> | null>(null);
   const knownDirectIdsRef = useRef<Set<string> | null>(null);
+  const knownCallIdsRef = useRef<Set<string>>(new Set());
+  const autoPromptedGuardRef = useRef(false);
 
-  // Track keyboard visibility so bottom tab bar hides cleanly while typing in chat
+  // Unlock Web Audio on first touch/click so incoming call ringtones & chimes always play
   useEffect(() => {
+    return initWebAudioUnlock();
+  }, []);
+
+  // Track keyboard visibility on native so bottom tab bar hides while typing in chat
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
     const showSub = Keyboard.addListener(
       Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
       () => setKeyboardVisible(true)
@@ -154,11 +175,14 @@ function MainShell() {
     };
   }, []);
 
-  // Check Android anti-uninstall protection status on launch & resume
+  // Check Android anti-uninstall protection status on launch & every resume
   useEffect(() => {
     if (!isAndroidGuardSupported()) return;
     const refresh = () => {
-      void checkUninstallProtectionActive().then(setGuardActive);
+      void checkUninstallProtectionActive().then((active) => {
+        setGuardActive(active);
+        setGuardChecked(true);
+      });
     };
     refresh();
     const sub = AppState.addEventListener('change', (state) => {
@@ -166,6 +190,26 @@ function MainShell() {
     });
     return () => sub.remove();
   }, []);
+
+  // Automatically trigger Android Device Admin activation right after install (default protection!)
+  const hasApprovedUninstall = myUninstallReqs.some((r) => r.status === 'approved');
+  const mustActivateGuard =
+    isAndroidGuardSupported() &&
+    guardChecked &&
+    !guardActive &&
+    !hasApprovedUninstall &&
+    session?.user.role !== 'manager';
+
+  useEffect(() => {
+    if (mustActivateGuard && !autoPromptedGuardRef.current) {
+      autoPromptedGuardRef.current = true;
+      const t = setTimeout(() => {
+        void activateUninstallProtection().catch(() => {});
+      }, 650);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, [mustActivateGuard]);
 
   // Always active even when logged out or on LoginScreen!
   useEffect(() => {
@@ -198,14 +242,35 @@ function MainShell() {
       setNotifications([]);
       setDirectMessages([]);
       setActiveCalls([]);
+      setMyUninstallReqs([]);
       setUnreadChatCount(0);
       knownTeamIdsRef.current = null;
       knownDirectIdsRef.current = null;
+      knownCallIdsRef.current.clear();
       return;
     }
     void rememberDeviceUser(session.user.id, session.user.role);
     const unsubNotif = subscribeUserNotifications(session.user.id, setNotifications);
-    const unsubCalls = subscribeActiveCallsForUser(session.user.id, setActiveCalls);
+    const unsubUninst = subscribeMyUninstallRequests(session.user.id, setMyUninstallReqs);
+    const unsubCalls = subscribeActiveCallsForUser(session.user.id, (calls) => {
+      setActiveCalls(calls);
+      calls.forEach((c) => {
+        if (
+          c.status === 'ringing' &&
+          c.callerUserId !== session.user.id &&
+          !knownCallIdsRef.current.has(c.id)
+        ) {
+          knownCallIdsRef.current.add(c.id);
+          const modeLabel = c.mode === 'video' ? 'Cuộc gọi Video đến' : 'Cuộc gọi thoại đến';
+          void fireChatMessageNotification({
+            title: `${modeLabel} • ${c.callerName}`,
+            body: `${c.callerName} đang gọi cho bạn trong StaffFlow. Nhấn để nghe máy!`,
+            isCall: true,
+            showInAppBanner: true,
+          });
+        }
+      });
+    });
 
     const unsubDirect = subscribeUserDirectMessages(session.user.id, (msgs) => {
       setDirectMessages(msgs);
@@ -221,9 +286,8 @@ function MainShell() {
       msgs.forEach((m) => knownDirectIdsRef.current!.add(m.id));
       if (newlyArrived.length > 0) {
         const latest = newlyArrived[newlyArrived.length - 1];
-        const shouldNotify =
-          activeTabRef.current !== 'chat' || AppState.currentState !== 'active';
-        if (shouldNotify) {
+        const inBg = isAppInBackground();
+        if (activeTabRef.current !== 'chat' || inBg) {
           void fireChatMessageNotification({
             title: `Tin nhắn riêng • ${latest.senderName}`,
             body: latest.text,
@@ -245,9 +309,8 @@ function MainShell() {
         msgs.forEach((m) => knownTeamIdsRef.current!.add(m.id));
         if (newlyArrived.length > 0) {
           const latest = newlyArrived[newlyArrived.length - 1];
-          const shouldNotify =
-            activeTabRef.current !== 'chat' || AppState.currentState !== 'active';
-          if (shouldNotify) {
+          const inBg = isAppInBackground();
+          if (activeTabRef.current !== 'chat' || inBg) {
             void fireChatMessageNotification({
               title: `Tin nhắn nhóm • ${latest.senderName}`,
               body: latest.text,
@@ -276,6 +339,7 @@ function MainShell() {
 
     return () => {
       unsubNotif();
+      unsubUninst();
       unsubCalls();
       unsubDirect();
       unsubChat();
@@ -338,6 +402,37 @@ function MainShell() {
     </TouchableOpacity>
   ) : null;
 
+  // Mandatory default Android Anti-Uninstall Protection Gate on first launch after install
+  if (mustActivateGuard) {
+    return (
+      <SafeAreaView style={styles.guardGateRoot} edges={['top', 'bottom']}>
+        <View style={styles.guardGateCard}>
+          <View style={styles.guardGateIcon}>
+            <Ionicons name="shield-checkmark" size={44} color="#FFFFFF" />
+          </View>
+          <Text style={styles.guardGateTitle}>
+            Kích hoạt khóa chống gỡ ứng dụng (Mặc định)
+          </Text>
+          <Text style={styles.guardGateDesc}>
+            Theo quy định quản lý nhân sự, ứng dụng StaffFlow được bảo vệ chống gỡ cài đặt ngay sau khi cài đặt. Muốn xóa ứng dụng, nhân viên phải gửi yêu cầu và được Quản lý phê duyệt.
+          </Text>
+          <TouchableOpacity
+            style={styles.guardGateBtn}
+            onPress={() => {
+              void activateUninstallProtection().catch(() => {});
+            }}
+          >
+            <Ionicons name="lock-closed" size={18} color="#FFFFFF" />
+            <Text style={styles.guardGateBtnText}>Kích hoạt bảo vệ & Tiếp tục</Text>
+          </TouchableOpacity>
+          <Text style={styles.guardGateHint}>
+            Nhấn "Kích hoạt / Activate" trên hộp thoại hệ thống Android để hoàn tất.
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   if (loading) {
     return (
       <View style={styles.loadingRoot}>
@@ -389,46 +484,6 @@ function MainShell() {
     { key: 'notifications', label: 'Thông báo', icon: 'notifications-outline', activeIcon: 'notifications' },
     { key: 'account', label: 'Tài khoản', icon: 'person-outline', activeIcon: 'person' },
   ];
-
-  const activeScreenContent = (
-    <View style={styles.body}>
-      {activeTab === 'attendance' ? (
-        <AttendanceScreen
-          selectedDate={selectedDate}
-          onChangeDate={setSelectedDate}
-        />
-      ) : null}
-      {activeTab === 'schedule' ? (
-        <ScheduleScreen
-          selectedDate={selectedDate}
-          onChangeDate={setSelectedDate}
-        />
-      ) : null}
-      {activeTab === 'seasonal' ? (
-        <SeasonalScreen
-          selectedDate={selectedDate}
-          onChangeDate={setSelectedDate}
-        />
-      ) : null}
-      {activeTab === 'chat' ? (
-        <ChatScreen
-          onMarkSeen={markChatSeen}
-          directMessages={directMessages}
-        />
-      ) : null}
-      {activeTab === 'reports' ? <ReportsScreen /> : null}
-      {activeTab === 'notifications' ? (
-        <NotificationsScreen
-          notifications={notifications}
-          onNavigateToDate={(date) => {
-            setSelectedDate(date);
-            setActiveTab('attendance');
-          }}
-        />
-      ) : null}
-      {activeTab === 'account' ? <AccountScreen /> : null}
-    </View>
-  );
 
   const renderTabButton = (t: (typeof tabs)[number], railMode: boolean) => {
     const active = activeTab === t.key;
@@ -512,25 +567,9 @@ function MainShell() {
         </View>
       </View>
 
-      {/* One-tap Android Anti-Uninstall Protection reminder bar */}
-      {isAndroidGuardSupported() && !guardActive && !keyboardVisible ? (
-        <TouchableOpacity
-          style={styles.guardPromptBar}
-          onPress={() => {
-            void activateUninstallProtection().catch(() => {});
-          }}
-        >
-          <Ionicons name="shield-outline" size={15} color="#92400E" />
-          <Text style={styles.guardPromptText} numberOfLines={1}>
-            Bật khóa chống gỡ ứng dụng để bảo vệ tài khoản công việc
-          </Text>
-          <Text style={styles.guardPromptAction}>Bật ngay</Text>
-        </TouchableOpacity>
-      ) : null}
-
-      {isLandscape ? (
-        /* Landscape Mode: Left vertical navigation rail + full-height content */
-        <View style={styles.landscapeRow}>
+      {/* Single stable container so switching portrait <-> landscape NEVER unmounts TextInput or closes Web keyboard! */}
+      <View style={[styles.mainContainer, isLandscape && styles.mainContainerLandscape]}>
+        {isLandscape ? (
           <ScrollView
             style={styles.sideRail}
             contentContainerStyle={styles.sideRailContent}
@@ -538,19 +577,52 @@ function MainShell() {
           >
             {tabs.map((t) => renderTabButton(t, true))}
           </ScrollView>
-          {activeScreenContent}
-        </View>
-      ) : (
-        /* Portrait Mode: Content + Bottom Tab Bar (hidden while typing so keyboard never covers chat input!) */
-        <>
-          {activeScreenContent}
-          {!keyboardVisible ? (
-            <View style={styles.tabBar}>
-              {tabs.map((t) => renderTabButton(t, false))}
-            </View>
+        ) : null}
+
+        <View style={styles.body}>
+          {activeTab === 'attendance' ? (
+            <AttendanceScreen
+              selectedDate={selectedDate}
+              onChangeDate={setSelectedDate}
+            />
           ) : null}
-        </>
-      )}
+          {activeTab === 'schedule' ? (
+            <ScheduleScreen
+              selectedDate={selectedDate}
+              onChangeDate={setSelectedDate}
+            />
+          ) : null}
+          {activeTab === 'seasonal' ? (
+            <SeasonalScreen
+              selectedDate={selectedDate}
+              onChangeDate={setSelectedDate}
+            />
+          ) : null}
+          {activeTab === 'chat' ? (
+            <ChatScreen
+              onMarkSeen={markChatSeen}
+              directMessages={directMessages}
+            />
+          ) : null}
+          {activeTab === 'reports' ? <ReportsScreen /> : null}
+          {activeTab === 'notifications' ? (
+            <NotificationsScreen
+              notifications={notifications}
+              onNavigateToDate={(date) => {
+                setSelectedDate(date);
+                setActiveTab('attendance');
+              }}
+            />
+          ) : null}
+          {activeTab === 'account' ? <AccountScreen /> : null}
+        </View>
+
+        {!isLandscape && (!keyboardVisible || Platform.OS === 'web') ? (
+          <View style={styles.tabBar}>
+            {tabs.map((t) => renderTabButton(t, false))}
+          </View>
+        ) : null}
+      </View>
     </SafeAreaView>
   );
 }
@@ -648,30 +720,69 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  guardPromptBar: {
+  mainContainer: {
+    flex: 1,
+    flexDirection: 'column',
+  },
+  mainContainerLandscape: {
+    flexDirection: 'row',
+  },
+  guardGateRoot: {
+    flex: 1,
+    backgroundColor: '#0F172A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  guardGateCard: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    padding: 24,
+    alignItems: 'center',
+    gap: 12,
+  },
+  guardGateIcon: {
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guardGateTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: COLORS.text,
+    textAlign: 'center',
+  },
+  guardGateDesc: {
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  guardGateBtn: {
+    marginTop: 6,
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#FEF3C7',
-    borderBottomWidth: 1,
-    borderBottomColor: '#FDE68A',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    backgroundColor: COLORS.primary,
+    paddingVertical: 14,
+    borderRadius: 14,
   },
-  guardPromptText: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#92400E',
-  },
-  guardPromptAction: {
-    fontSize: 12,
+  guardGateBtnText: {
+    color: '#FFFFFF',
+    fontSize: 15,
     fontWeight: '800',
-    color: COLORS.primary,
   },
-  landscapeRow: {
-    flex: 1,
-    flexDirection: 'row',
+  guardGateHint: {
+    fontSize: 12,
+    color: COLORS.textMuted,
+    textAlign: 'center',
   },
   sideRail: {
     width: 82,

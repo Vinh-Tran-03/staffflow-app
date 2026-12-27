@@ -43,7 +43,7 @@ fs.writeFileSync(
 );
 
 // 4. Write lightweight Service Worker (network-first so updates appear immediately)
-const swCode = `const CACHE_NAME = 'staffflow-ios-pwa-v0.0.13';
+const swCode = `const CACHE_NAME = 'staffflow-ios-pwa-v0.0.14';
 self.addEventListener('install', (event) => {
   self.skipWaiting();
 });
@@ -311,7 +311,10 @@ const callHtml = `<!DOCTYPE html>
       }
 
       try {
-        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: mode === 'video' });
+        localStream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: mode === 'video' ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } : false,
+        });
         if (mode === 'video') {
           localVideo.srcObject = localStream;
           localVideo.play().catch(() => {});
@@ -338,22 +341,31 @@ const callHtml = `<!DOCTYPE html>
         iceServers: [
           { urls: 'stun:stun.l.google.com:19302' },
           { urls: 'stun:stun1.l.google.com:19302' },
+          { urls: 'stun:stun2.l.google.com:19302' },
+          { urls: 'stun:stun.cloudflare.com:3478' },
         ],
       });
 
       localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
 
+      let remoteStream = null;
       pc.ontrack = (ev) => {
-        const s = ev.streams[0];
-        if (!s) return;
+        if (ev.streams && ev.streams[0]) {
+          remoteStream = ev.streams[0];
+        } else {
+          if (!remoteStream) remoteStream = new MediaStream();
+          if (!remoteStream.getTracks().some((t) => t.id === ev.track.id)) {
+            remoteStream.addTrack(ev.track);
+          }
+        }
         if (mode === 'video') {
-          remoteVideo.srcObject = s;
+          remoteVideo.srcObject = remoteStream;
           remoteVideo.play().catch(() => {});
         } else {
-          remoteAudio.srcObject = s;
+          remoteAudio.srcObject = remoteStream;
           remoteAudio.play().catch(() => {});
         }
-        statusEl.textContent = 'Đã kết nối âm thanh thời gian thực';
+        statusEl.textContent = 'Đã kết nối thời gian thực';
       };
 
       pc.onconnectionstatechange = () => {
@@ -372,12 +384,15 @@ const callHtml = `<!DOCTYPE html>
             { [fieldName]: { arrayValue: { values: localCandidates.map((c) => ({ stringValue: c })) } } },
             [fieldName]
           ).catch(() => {});
-        }, 350);
+        }, 300);
       };
 
       if (role === 'caller') {
         statusEl.textContent = 'Đang đổ chuông...';
-        const offer = await pc.createOffer();
+        const offer = await pc.createOffer({
+          offerToReceiveAudio: true,
+          offerToReceiveVideo: mode === 'video',
+        });
         await pc.setLocalDescription(offer);
         await patchFields({ offerSdp: { stringValue: JSON.stringify(offer) } }, ['offerSdp']);
       } else {
@@ -410,20 +425,22 @@ const callHtml = `<!DOCTYPE html>
             const answer = JSON.parse(f.answerSdp.stringValue);
             await pc.setRemoteDescription(new RTCSessionDescription(answer));
           }
-          const remoteField = role === 'caller' ? f.calleeCandidates : f.callerCandidates;
-          const values = (remoteField && remoteField.arrayValue && remoteField.arrayValue.values) || [];
-          for (const item of values) {
-            const raw = item.stringValue;
-            if (!raw || seenRemoteCandidates.has(raw)) continue;
-            seenRemoteCandidates.add(raw);
-            if (pc.remoteDescription) {
-              pc.addIceCandidate(new RTCIceCandidate(JSON.parse(raw))).catch(() => {});
+          if (pc.remoteDescription) {
+            const remoteField = role === 'caller' ? f.calleeCandidates : f.callerCandidates;
+            const values = (remoteField && remoteField.arrayValue && remoteField.arrayValue.values) || [];
+            for (const item of values) {
+              const raw = item.stringValue;
+              if (!raw || seenRemoteCandidates.has(raw)) continue;
+              try {
+                await pc.addIceCandidate(new RTCIceCandidate(JSON.parse(raw)));
+                seenRemoteCandidates.add(raw);
+              } catch (e) {}
             }
           }
         } catch (e) {}
       }
 
-      setInterval(poll, 1200);
+      setInterval(poll, 1000);
       poll();
     })();
   </script>

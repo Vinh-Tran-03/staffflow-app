@@ -33,6 +33,7 @@ import {
 import { startRealtimeCall } from '../services/callService';
 import { performAutoUpdate } from '../services/appUpdateService';
 import { DirectChatPanel } from '../components/DirectChatPanel';
+import { useSmartKeyboardOffset } from '../hooks/useKeyboardHeight';
 import { COLORS, SHADOWS } from '../theme/colors';
 import { formatVnDateTime } from '../utils/time';
 
@@ -49,7 +50,7 @@ function suggestNextVersion(current: string): string {
   if (parts.length === 3) {
     return `${parts[0]}.${parts[1]}.${parts[2] + 1}`;
   }
-  return '0.0.14';
+  return '0.0.15';
 }
 
 interface Props {
@@ -60,6 +61,7 @@ interface Props {
 export function ChatScreen({ onMarkSeen, directMessages = [] }: Props) {
   const { session } = useAuth();
   const isManager = session?.user.role === 'manager';
+  const { extraBottomPadding } = useSmartKeyboardOffset();
 
   const [chatMode, setChatMode] = useState<'team' | 'direct'>('team');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -214,9 +216,14 @@ export function ChatScreen({ onMarkSeen, directMessages = [] }: Props) {
 
   return (
     <KeyboardAvoidingView
-      style={styles.root}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 92 : 68}
+      style={[
+        styles.root,
+        chatMode === 'team' && extraBottomPadding > 0
+          ? { paddingBottom: extraBottomPadding }
+          : null,
+      ]}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 92 : 0}
     >
       {/* Header */}
       <View style={styles.header}>

@@ -8,6 +8,7 @@ import { doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
 import { db, COLLECTIONS, getActiveProjectId } from '../config/firebase';
 import { AuthSession } from '../types/models';
 import { formatDisplayDate } from '../utils/time';
+import { playMessageNotificationTone } from '../utils/ringtone';
 
 export const BG_NOTIFICATION_TASK = 'STAFFFLOW_BG_NOTIF_SYNC';
 const BROADCAST_DOC_ID = 'schedule_broadcast';
@@ -593,7 +594,7 @@ export async function fireChatMessageNotification(params: {
   }
 
   if (Platform.OS === 'web') {
-    playWebNotificationChime();
+    playMessageNotificationTone();
     if (
       typeof window !== 'undefined' &&
       'Notification' in window &&

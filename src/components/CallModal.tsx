@@ -6,7 +6,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   Platform,
-  Vibration,
+  PermissionsAndroid,
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -22,12 +22,18 @@ import {
 } from '../services/callService';
 import { getActiveProjectId } from '../config/firebase';
 import { DEFAULT_WEB_UPDATE_URL } from '../config/appVersion';
+import {
+  startIncomingCallRingtone,
+  stopIncomingCallRingtone,
+} from '../utils/ringtone';
 import { COLORS } from '../theme/colors';
 
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
   ],
 };
 
@@ -49,10 +55,13 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [connState, setConnState] = useState<string>('Đang kết nối...');
   const [localAccepted, setLocalAccepted] = useState(false);
+  const [nativePermsReady, setNativePermsReady] = useState(Platform.OS !== 'android');
+  const [remoteTrackTick, setRemoteTrackTick] = useState(0);
 
   // Web-only WebRTC refs
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteMediaRef = useRef<HTMLVideoElement | null>(null);
   const appliedRemoteSdpRef = useRef<string | null>(null);
@@ -74,18 +83,43 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
     setElapsedSec(0);
     setLocalAccepted(false);
     setConnState('Đang đổ chuông...');
+    setRemoteTrackTick(0);
+    remoteStreamRef.current = null;
     appliedRemoteSdpRef.current = null;
     appliedCandidatesRef.current.clear();
   }, [callId]);
 
-  // Vibration on incoming ring (Native)
+  // Play iPhone-style ringtone on Web/iOS and default system ringtone + vibration on Android
   useEffect(() => {
-    if (isIncomingRinging && Platform.OS !== 'web') {
-      Vibration.vibrate([0, 600, 500], true);
-      return () => Vibration.cancel();
+    if (isIncomingRinging) {
+      startIncomingCallRingtone();
+      return () => stopIncomingCallRingtone();
     }
+    stopIncomingCallRingtone();
     return undefined;
   }, [isIncomingRinging]);
+
+  // Ensure Android runtime permissions (RECORD_AUDIO + CAMERA) are granted BEFORE loading WebView WebRTC
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !call || !isActiveCall) return;
+    let cancelled = false;
+    setNativePermsReady(false);
+    const reqList =
+      call.mode === 'video'
+        ? [
+            PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+            PermissionsAndroid.PERMISSIONS.CAMERA,
+          ]
+        : [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
+    void PermissionsAndroid.requestMultiple(reqList)
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setNativePermsReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [call?.id, call?.mode, isActiveCall]);
 
   // Live duration timer once connected
   useEffect(() => {
@@ -101,6 +135,23 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [call?.id, call?.status, call?.answeredAt]);
+
+  // Re-bind remote stream to <video> whenever track arrives or video element mounts (Web)
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    if (remoteMediaRef.current && remoteStreamRef.current) {
+      if (remoteMediaRef.current.srcObject !== remoteStreamRef.current) {
+        remoteMediaRef.current.srcObject = remoteStreamRef.current;
+      }
+      void remoteMediaRef.current.play().catch(() => {});
+    }
+    if (localVideoRef.current && localStreamRef.current && call?.mode === 'video') {
+      if (localVideoRef.current.srcObject !== localStreamRef.current) {
+        localVideoRef.current.srcObject = localStreamRef.current;
+      }
+      void localVideoRef.current.play().catch(() => {});
+    }
+  }, [remoteTrackTick, isActiveCall, call?.mode]);
 
   // Web / iOS PWA direct WebRTC P2P engine via Firestore signaling
   useEffect(() => {
@@ -125,14 +176,18 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
         localStreamRef.current.getTracks().forEach((t) => t.stop());
         localStreamRef.current = null;
       }
+      remoteStreamRef.current = null;
     };
 
     const startWebRtc = async () => {
       try {
-        setConnState(isCaller ? 'Đang đổ chuông & chuẩn bị âm thanh...' : 'Đang kết nối âm thanh...');
+        setConnState(isCaller ? 'Đang đổ chuông & mở camera/micro...' : 'Đang kết nối camera/micro...');
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: true,
-          video: call.mode === 'video',
+          video:
+            call.mode === 'video'
+              ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+              : false,
         });
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -150,11 +205,23 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
         stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
         pc.ontrack = (event) => {
-          const remoteStream = event.streams[0];
-          if (remoteMediaRef.current && remoteStream) {
+          let remoteStream = event.streams?.[0] ?? null;
+          if (!remoteStream) {
+            if (!remoteStreamRef.current) {
+              remoteStreamRef.current = new MediaStream();
+            }
+            if (!remoteStreamRef.current.getTracks().some((t) => t.id === event.track.id)) {
+              remoteStreamRef.current.addTrack(event.track);
+            }
+            remoteStream = remoteStreamRef.current;
+          } else {
+            remoteStreamRef.current = remoteStream;
+          }
+          if (remoteMediaRef.current) {
             remoteMediaRef.current.srcObject = remoteStream;
             void remoteMediaRef.current.play().catch(() => {});
           }
+          setRemoteTrackTick((n) => n + 1);
           setConnState('Đã kết nối thời gian thực');
         };
 
@@ -179,7 +246,10 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
         };
 
         if (isCaller) {
-          const offer = await pc.createOffer();
+          const offer = await pc.createOffer({
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: call.mode === 'video',
+          });
           await pc.setLocalDescription(offer);
           await saveCallOfferSdp(call.id, JSON.stringify(offer));
         }
@@ -199,10 +269,27 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
     };
   }, [call?.id, isActiveCall, isCaller]);
 
-  // Apply remote SDP & ICE candidates as Firestore call doc updates (Web)
+  // Apply remote SDP & flush ICE candidates ONLY AFTER pc.remoteDescription is set (fixes black remote video!)
   useEffect(() => {
     if (Platform.OS !== 'web' || !call || !pcRef.current) return;
     const pc = pcRef.current;
+
+    const flushRemoteCandidates = async () => {
+      if (!pc.remoteDescription) return;
+      const remoteCandidates = isCaller
+        ? call.calleeCandidates ?? []
+        : call.callerCandidates ?? [];
+      for (const raw of remoteCandidates) {
+        if (!raw || appliedCandidatesRef.current.has(raw)) continue;
+        try {
+          const cand = JSON.parse(raw) as RTCIceCandidateInit;
+          await pc.addIceCandidate(new RTCIceCandidate(cand));
+          appliedCandidatesRef.current.add(raw);
+        } catch {
+          // Retry on next snapshot if transient
+        }
+      }
+    };
 
     const syncSignaling = async () => {
       try {
@@ -221,21 +308,7 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
           await pc.setRemoteDescription(new RTCSessionDescription(answer));
         }
 
-        const remoteCandidates = isCaller
-          ? call.calleeCandidates ?? []
-          : call.callerCandidates ?? [];
-        for (const raw of remoteCandidates) {
-          if (!raw || appliedCandidatesRef.current.has(raw)) continue;
-          appliedCandidatesRef.current.add(raw);
-          try {
-            const cand = JSON.parse(raw) as RTCIceCandidateInit;
-            if (pc.remoteDescription) {
-              await pc.addIceCandidate(new RTCIceCandidate(cand));
-            }
-          } catch {
-            // Ignore duplicate/late candidate
-          }
-        }
+        await flushRemoteCandidates();
       } catch {
         // Ignore transient signaling race
       }
@@ -253,6 +326,7 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
       : call.callerName;
 
   const handleAccept = async () => {
+    stopIncomingCallRingtone();
     setLocalAccepted(true);
     try {
       await answerRealtimeCall(call.id);
@@ -262,6 +336,7 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
   };
 
   const handleReject = async () => {
+    stopIncomingCallRingtone();
     try {
       await rejectRealtimeCall(call.id);
     } finally {
@@ -270,6 +345,7 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
   };
 
   const handleEnd = async () => {
+    stopIncomingCallRingtone();
     try {
       await endRealtimeCall(call.id);
     } finally {
@@ -302,7 +378,7 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
     call.id
   )}&role=${isCaller ? 'caller' : 'callee'}&mode=${call.mode}&projectId=${encodeURIComponent(
     getActiveProjectId()
-  )}&peer=${encodeURIComponent(peerTitle)}`;
+  )}&peer=${encodeURIComponent(peerTitle)}&v=14`;
 
   return (
     <Modal visible animationType="slide" transparent={false} onRequestClose={handleEnd}>
@@ -366,6 +442,11 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
                     borderRadius: 18,
                   },
                 })}
+                <View style={styles.videoStatusPill}>
+                  <Text style={styles.videoStatusPillText}>
+                    {call.status === 'connected' ? formatDuration(elapsedSec) : connState}
+                  </Text>
+                </View>
                 <View style={styles.localPip}>
                   {React.createElement('video', {
                     ref: localVideoRef,
@@ -430,7 +511,12 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
               ) : null}
 
               <TouchableOpacity style={styles.endCallBtn} onPress={handleEnd}>
-                <Ionicons name="call" size={26} color="#FFFFFF" style={{ transform: [{ rotate: '135deg' }] }} />
+                <Ionicons
+                  name="call"
+                  size={26}
+                  color="#FFFFFF"
+                  style={{ transform: [{ rotate: '135deg' }] }}
+                />
                 <Text style={styles.ctrlLabel}>Kết thúc</Text>
               </TouchableOpacity>
             </View>
@@ -448,27 +534,39 @@ export function CallModal({ call, myUserId, onDismissLocal }: Props) {
             </View>
 
             <View style={styles.webViewBox}>
-              <WebView
-                source={{ uri: nativeCallBridgeUrl }}
-                style={{ flex: 1, backgroundColor: '#020617' }}
-                javaScriptEnabled
-                domStorageEnabled
-                allowsInlineMediaPlayback
-                mediaPlaybackRequiresUserAction={false}
-                mediaCapturePermissionGrantType="grant"
-                startInLoadingState
-                renderLoading={() => (
-                  <View style={styles.wvLoading}>
-                    <ActivityIndicator size="large" color="#38BDF8" />
-                    <Text style={styles.wvLoadingText}>Đang khởi tạo kênh gọi thời gian thực...</Text>
-                  </View>
-                )}
-              />
+              {nativePermsReady ? (
+                <WebView
+                  source={{ uri: nativeCallBridgeUrl }}
+                  style={{ flex: 1, backgroundColor: '#020617' }}
+                  javaScriptEnabled
+                  domStorageEnabled
+                  allowsInlineMediaPlayback
+                  mediaPlaybackRequiresUserAction={false}
+                  mediaCapturePermissionGrantType="grant"
+                  startInLoadingState
+                  renderLoading={() => (
+                    <View style={styles.wvLoading}>
+                      <ActivityIndicator size="large" color="#38BDF8" />
+                      <Text style={styles.wvLoadingText}>Đang khởi tạo kênh gọi thời gian thực...</Text>
+                    </View>
+                  )}
+                />
+              ) : (
+                <View style={styles.wvLoading}>
+                  <ActivityIndicator size="large" color="#38BDF8" />
+                  <Text style={styles.wvLoadingText}>Đang xin quyền Camera & Micro...</Text>
+                </View>
+              )}
             </View>
 
             <View style={styles.nativeFooter}>
               <TouchableOpacity style={styles.endCallWideBtn} onPress={handleEnd}>
-                <Ionicons name="call" size={20} color="#FFFFFF" style={{ transform: [{ rotate: '135deg' }] }} />
+                <Ionicons
+                  name="call"
+                  size={20}
+                  color="#FFFFFF"
+                  style={{ transform: [{ rotate: '135deg' }] }}
+                />
                 <Text style={styles.endCallWideText}>Kết thúc cuộc gọi</Text>
               </TouchableOpacity>
             </View>
@@ -594,6 +692,20 @@ const styles = StyleSheet.create({
     backgroundColor: '#0F172A',
     marginVertical: 10,
     position: 'relative',
+  },
+  videoStatusPill: {
+    position: 'absolute',
+    top: 12,
+    left: 12,
+    backgroundColor: 'rgba(2, 6, 23, 0.65)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  videoStatusPillText: {
+    color: '#E0F2FE',
+    fontSize: 12,
+    fontWeight: '700',
   },
   localPip: {
     position: 'absolute',

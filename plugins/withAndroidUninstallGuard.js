@@ -33,7 +33,10 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -41,6 +44,8 @@ import com.facebook.react.bridge.ReactMethod
 
 class UninstallGuardModule(private val reactCtx: ReactApplicationContext) :
   ReactContextBaseJavaModule(reactCtx) {
+
+  private var activeRingtone: Ringtone? = null
 
   override fun getName(): String = "UninstallGuard"
 
@@ -109,6 +114,35 @@ class UninstallGuardModule(private val reactCtx: ReactApplicationContext) :
       promise.resolve(true)
     } catch (e: Exception) {
       promise.reject("E_LAUNCH_UNINSTALL", e.message, e)
+    }
+  }
+
+  @ReactMethod
+  fun startRingtone(promise: Promise) {
+    try {
+      activeRingtone?.stop()
+      val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+      val rt = RingtoneManager.getRingtone(reactCtx, uri)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        rt?.isLooping = true
+      }
+      rt?.play()
+      activeRingtone = rt
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.resolve(false)
+    }
+  }
+
+  @ReactMethod
+  fun stopRingtone(promise: Promise) {
+    try {
+      activeRingtone?.stop()
+      activeRingtone = null
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.resolve(false)
     }
   }
 }

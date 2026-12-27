@@ -23,6 +23,7 @@ import {
   sendDirectMessage,
 } from '../services/directChatService';
 import { startRealtimeCall } from '../services/callService';
+import { useSmartKeyboardOffset } from '../hooks/useKeyboardHeight';
 import { COLORS, SHADOWS } from '../theme/colors';
 import { formatVnDateTime } from '../utils/time';
 
@@ -49,6 +50,7 @@ export function DirectChatPanel({ messages }: Props) {
   const { session } = useAuth();
   const { width, height } = useWindowDimensions();
   const isSplitPane = width > height && width >= 640;
+  const { extraBottomPadding } = useSmartKeyboardOffset();
 
   const [employees, setEmployees] = useState<EmployeeProfile[]>([]);
   const [searchText, setSearchText] = useState('');
@@ -314,9 +316,12 @@ export function DirectChatPanel({ messages }: Props) {
 
     return (
       <KeyboardAvoidingView
-        style={styles.threadPane}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 100 : 72}
+        style={[
+          styles.threadPane,
+          extraBottomPadding > 0 ? { paddingBottom: extraBottomPadding } : null,
+        ]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 100 : 0}
       >
         {/* Conversation Header */}
         <View style={styles.threadHeader}>
