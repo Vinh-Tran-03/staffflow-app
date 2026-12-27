@@ -75,12 +75,31 @@ class UninstallGuardModule(private val reactCtx: ReactApplicationContext) :
           DevicePolicyManager.EXTRA_ADD_EXPLANATION,
           "Bật bảo vệ chống gỡ cài đặt StaffFlow. Ứng dụng sẽ không thể bị xóa cho đến khi Quản lý duyệt yêu cầu xóa app."
         )
+      }
+      val activity = reactCtx.currentActivity
+      if (activity != null) {
+        activity.startActivityForResult(intent, 9012)
+      } else {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        reactCtx.startActivity(intent)
+      }
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.reject("E_ACTIVATE_ADMIN", e.message, e)
+    }
+  }
+
+  @ReactMethod
+  fun openAppSettings(promise: Promise) {
+    try {
+      val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.parse("package:" + reactCtx.packageName)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       }
       reactCtx.startActivity(intent)
       promise.resolve(true)
     } catch (e: Exception) {
-      promise.reject("E_ACTIVATE_ADMIN", e.message, e)
+      promise.resolve(false)
     }
   }
 

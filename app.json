@@ -2,7 +2,7 @@
   "expo": {
     "name": "StaffFlow",
     "slug": "staffflow-app",
-    "version": "0.0.14",
+    "version": "0.0.15",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -18,7 +18,7 @@
     },
     "android": {
       "package": "com.staffflow.app",
-      "versionCode": 14,
+      "versionCode": 15,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "INTERNET",

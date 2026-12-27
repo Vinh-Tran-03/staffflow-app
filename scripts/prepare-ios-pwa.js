@@ -43,7 +43,7 @@ fs.writeFileSync(
 );
 
 // 4. Write lightweight Service Worker (network-first so updates appear immediately)
-const swCode = `const CACHE_NAME = 'staffflow-ios-pwa-v0.0.14';
+const swCode = `const CACHE_NAME = 'staffflow-ios-pwa-v0.0.15';
 self.addEventListener('install', (event) => {
   self.skipWaiting();
 });

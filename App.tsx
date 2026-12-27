@@ -143,15 +143,14 @@ function MainShell() {
   const [dismissedReleaseId, setDismissedReleaseId] = useState<string | null>(null);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const [guardChecked, setGuardChecked] = useState(!isAndroidGuardSupported());
   const [guardActive, setGuardActive] = useState(!isAndroidGuardSupported());
+  const [guardBannerDismissed, setGuardBannerDismissed] = useState(false);
 
   const activeTabRef = useRef<TabKey>(activeTab);
   activeTabRef.current = activeTab;
   const knownTeamIdsRef = useRef<Set<string> | null>(null);
   const knownDirectIdsRef = useRef<Set<string> | null>(null);
   const knownCallIdsRef = useRef<Set<string>>(new Set());
-  const autoPromptedGuardRef = useRef(false);
 
   // Unlock Web Audio on first touch/click so incoming call ringtones & chimes always play
   useEffect(() => {
@@ -179,10 +178,7 @@ function MainShell() {
   useEffect(() => {
     if (!isAndroidGuardSupported()) return;
     const refresh = () => {
-      void checkUninstallProtectionActive().then((active) => {
-        setGuardActive(active);
-        setGuardChecked(true);
-      });
+      void checkUninstallProtectionActive().then(setGuardActive);
     };
     refresh();
     const sub = AppState.addEventListener('change', (state) => {
@@ -191,25 +187,13 @@ function MainShell() {
     return () => sub.remove();
   }, []);
 
-  // Automatically trigger Android Device Admin activation right after install (default protection!)
   const hasApprovedUninstall = myUninstallReqs.some((r) => r.status === 'approved');
-  const mustActivateGuard =
+  const showGuardPrompt =
     isAndroidGuardSupported() &&
-    guardChecked &&
     !guardActive &&
     !hasApprovedUninstall &&
-    session?.user.role !== 'manager';
-
-  useEffect(() => {
-    if (mustActivateGuard && !autoPromptedGuardRef.current) {
-      autoPromptedGuardRef.current = true;
-      const t = setTimeout(() => {
-        void activateUninstallProtection().catch(() => {});
-      }, 650);
-      return () => clearTimeout(t);
-    }
-    return undefined;
-  }, [mustActivateGuard]);
+    !guardBannerDismissed &&
+    !keyboardVisible;
 
   // Always active even when logged out or on LoginScreen!
   useEffect(() => {
@@ -402,37 +386,6 @@ function MainShell() {
     </TouchableOpacity>
   ) : null;
 
-  // Mandatory default Android Anti-Uninstall Protection Gate on first launch after install
-  if (mustActivateGuard) {
-    return (
-      <SafeAreaView style={styles.guardGateRoot} edges={['top', 'bottom']}>
-        <View style={styles.guardGateCard}>
-          <View style={styles.guardGateIcon}>
-            <Ionicons name="shield-checkmark" size={44} color="#FFFFFF" />
-          </View>
-          <Text style={styles.guardGateTitle}>
-            Kích hoạt khóa chống gỡ ứng dụng (Mặc định)
-          </Text>
-          <Text style={styles.guardGateDesc}>
-            Theo quy định quản lý nhân sự, ứng dụng StaffFlow được bảo vệ chống gỡ cài đặt ngay sau khi cài đặt. Muốn xóa ứng dụng, nhân viên phải gửi yêu cầu và được Quản lý phê duyệt.
-          </Text>
-          <TouchableOpacity
-            style={styles.guardGateBtn}
-            onPress={() => {
-              void activateUninstallProtection().catch(() => {});
-            }}
-          >
-            <Ionicons name="lock-closed" size={18} color="#FFFFFF" />
-            <Text style={styles.guardGateBtnText}>Kích hoạt bảo vệ & Tiếp tục</Text>
-          </TouchableOpacity>
-          <Text style={styles.guardGateHint}>
-            Nhấn "Kích hoạt / Activate" trên hộp thoại hệ thống Android để hoàn tất.
-          </Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
   if (loading) {
     return (
       <View style={styles.loadingRoot}>
@@ -566,6 +519,30 @@ function MainShell() {
           </Text>
         </View>
       </View>
+
+      {/* Non-blocking, dismissible Android Anti-Uninstall Protection bar */}
+      {showGuardPrompt ? (
+        <View style={styles.guardBanner}>
+          <Ionicons name="shield-outline" size={16} color="#92400E" />
+          <Text style={styles.guardBannerText} numberOfLines={1}>
+            Chưa bật khóa chống gỡ app
+          </Text>
+          <TouchableOpacity
+            style={styles.guardBannerBtn}
+            onPress={() => {
+              void activateUninstallProtection().catch(() => {});
+            }}
+          >
+            <Text style={styles.guardBannerBtnText}>Bật khóa</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.guardBannerClose}
+            onPress={() => setGuardBannerDismissed(true)}
+          >
+            <Ionicons name="close" size={16} color="#92400E" />
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       {/* Single stable container so switching portrait <-> landscape NEVER unmounts TextInput or closes Web keyboard! */}
       <View style={[styles.mainContainer, isLandscape && styles.mainContainerLandscape]}>
@@ -727,62 +704,35 @@ const styles = StyleSheet.create({
   mainContainerLandscape: {
     flexDirection: 'row',
   },
-  guardGateRoot: {
-    flex: 1,
-    backgroundColor: '#0F172A',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  guardGateCard: {
-    width: '100%',
-    maxWidth: 420,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    padding: 24,
-    alignItems: 'center',
-    gap: 12,
-  },
-  guardGateIcon: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-    backgroundColor: COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  guardGateTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.text,
-    textAlign: 'center',
-  },
-  guardGateDesc: {
-    fontSize: 13.5,
-    color: COLORS.textSecondary,
-    textAlign: 'center',
-    lineHeight: 20,
-  },
-  guardGateBtn: {
-    marginTop: 6,
-    width: '100%',
+  guardBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 8,
-    backgroundColor: COLORS.primary,
-    paddingVertical: 14,
-    borderRadius: 14,
+    backgroundColor: '#FEF3C7',
+    borderBottomWidth: 1,
+    borderBottomColor: '#FDE68A',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
   },
-  guardGateBtnText: {
+  guardBannerText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#92400E',
+  },
+  guardBannerBtn: {
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  guardBannerBtnText: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 11.5,
     fontWeight: '800',
   },
-  guardGateHint: {
-    fontSize: 12,
-    color: COLORS.textMuted,
-    textAlign: 'center',
+  guardBannerClose: {
+    padding: 4,
   },
   sideRail: {
     width: 82,

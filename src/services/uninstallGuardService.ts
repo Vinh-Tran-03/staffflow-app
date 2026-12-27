@@ -19,6 +19,7 @@ interface UninstallGuardNative {
   requestActivateAdmin(): Promise<boolean>;
   deactivateAdmin(): Promise<boolean>;
   launchUninstall(): Promise<boolean>;
+  openAppSettings?: () => Promise<boolean>;
 }
 
 const nativeGuard = NativeModules.UninstallGuard as UninstallGuardNative | undefined;
@@ -39,6 +40,11 @@ export async function checkUninstallProtectionActive(): Promise<boolean> {
 export async function activateUninstallProtection(): Promise<boolean> {
   if (!isAndroidGuardSupported() || !nativeGuard) return false;
   return Boolean(await nativeGuard.requestActivateAdmin());
+}
+
+export async function openAndroidAppSettings(): Promise<boolean> {
+  if (!isAndroidGuardSupported() || !nativeGuard?.openAppSettings) return false;
+  return Boolean(await nativeGuard.openAppSettings());
 }
 
 export async function unlockAndLaunchUninstall(): Promise<boolean> {

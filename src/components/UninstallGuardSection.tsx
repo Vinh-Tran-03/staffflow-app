@@ -16,6 +16,7 @@ import {
   activateUninstallProtection,
   checkUninstallProtectionActive,
   isAndroidGuardSupported,
+  openAndroidAppSettings,
   reviewUninstallRequest,
   subscribeAllUninstallRequests,
   subscribeMyUninstallRequests,
@@ -158,37 +159,53 @@ export function UninstallGuardSection() {
 
       {/* Android Device Admin Protection Status */}
       {androidSupported ? (
-        <View
-          style={[
-            styles.statusBox,
-            guardActive ? styles.statusBoxProtected : styles.statusBoxWarn,
-          ]}
-        >
-          <Ionicons
-            name={guardActive ? 'lock-closed' : 'lock-open-outline'}
-            size={18}
-            color={guardActive ? COLORS.success : COLORS.warning}
-          />
-          <View style={{ flex: 1 }}>
-            <Text
-              style={[
-                styles.statusTitle,
-                { color: guardActive ? COLORS.successText : COLORS.warningText },
-              ]}
-            >
-              {guardActive
-                ? 'Đang bật khóa chống gỡ ứng dụng (Android Device Admin)'
-                : 'Chưa kích hoạt khóa chống gỡ trên máy này'}
-            </Text>
-            <Text style={styles.statusSub}>
-              {guardActive
-                ? 'Android sẽ chặn thao tác Gỡ cài đặt cho đến khi Quản lý duyệt mở khóa.'
-                : 'Nhấn nút bên dưới để kích hoạt khóa chống xóa ứng dụng ngay.'}
-            </Text>
+        <View style={{ gap: 8 }}>
+          <View
+            style={[
+              styles.statusBox,
+              guardActive ? styles.statusBoxProtected : styles.statusBoxWarn,
+            ]}
+          >
+            <Ionicons
+              name={guardActive ? 'lock-closed' : 'lock-open-outline'}
+              size={18}
+              color={guardActive ? COLORS.success : COLORS.warning}
+            />
+            <View style={{ flex: 1 }}>
+              <Text
+                style={[
+                  styles.statusTitle,
+                  { color: guardActive ? COLORS.successText : COLORS.warningText },
+                ]}
+              >
+                {guardActive
+                  ? 'Đang bật khóa chống gỡ ứng dụng (Android Device Admin)'
+                  : 'Chưa kích hoạt khóa chống gỡ trên máy này'}
+              </Text>
+              <Text style={styles.statusSub}>
+                {guardActive
+                  ? 'Android sẽ chặn thao tác Gỡ cài đặt cho đến khi Quản lý duyệt mở khóa.'
+                  : 'Nhấn "Bật khóa". Nếu máy Xiaomi/Android 13+ báo "Cài đặt bị hạn chế", hãy bấm nút "Mở Cài đặt app" bên dưới → chọn ⋮ → Cho phép cài đặt bị hạn chế.'}
+              </Text>
+            </View>
+            {!guardActive ? (
+              <TouchableOpacity style={styles.activateBtn} onPress={handleActivateGuard}>
+                <Text style={styles.activateBtnText}>Bật khóa</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
+
           {!guardActive ? (
-            <TouchableOpacity style={styles.activateBtn} onPress={handleActivateGuard}>
-              <Text style={styles.activateBtnText}>Bật khóa</Text>
+            <TouchableOpacity
+              style={styles.settingsHelpBtn}
+              onPress={() => {
+                void openAndroidAppSettings().catch(() => {});
+              }}
+            >
+              <Ionicons name="settings-outline" size={15} color={COLORS.primary} />
+              <Text style={styles.settingsHelpBtnText}>
+                Mở Cài đặt app (cho phép Cài đặt bị hạn chế trên Android 13+/Xiaomi)
+              </Text>
             </TouchableOpacity>
           ) : null}
         </View>
@@ -418,6 +435,21 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
+  },
+  settingsHelpBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.primaryLight,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  settingsHelpBtnText: {
+    flex: 1,
+    color: COLORS.primary,
+    fontSize: 11.5,
+    fontWeight: '700',
   },
   infoNote: {
     flexDirection: 'row',
