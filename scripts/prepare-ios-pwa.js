@@ -42,11 +42,16 @@ fs.writeFileSync(
   'utf8'
 );
 
-// 4. Write lightweight Service Worker (network-first so updates appear immediately)
-const swCode = `const CACHE_NAME = 'staffflow-ios-pwa-v0.0.15';
+// 4. Write Service Worker (network-first + external notification click & background check)
+const swCode = `const CACHE_NAME = 'staffflow-ios-pwa-v0.0.16';
+let sfConfig = { projectId: 'dtdmb1', userId: '', role: '' };
+let lastSwChatPing = '';
+let lastSwScheduleBc = '';
+
 self.addEventListener('install', (event) => {
   self.skipWaiting();
 });
+
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
@@ -55,6 +60,87 @@ self.addEventListener('activate', (event) => {
   );
   self.clients.claim();
 });
+
+self.addEventListener('message', (event) => {
+  const data = event.data || {};
+  if (data.type === 'STAFFFLOW_SYNC_CONFIG') {
+    if (data.projectId) sfConfig.projectId = data.projectId;
+    if (typeof data.userId === 'string') sfConfig.userId = data.userId;
+    if (typeof data.role === 'string') sfConfig.role = data.role;
+  }
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) return client.focus();
+      }
+      if (self.clients.openWindow) return self.clients.openWindow('./');
+      return undefined;
+    })
+  );
+});
+
+async function checkBackgroundUpdates() {
+  try {
+    const base = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(sfConfig.projectId || 'dtdmb1') + '/databases/(default)/documents/system_config/';
+    const chatRes = await fetch(base + 'latest_chat_broadcast');
+    if (chatRes.ok) {
+      const json = await chatRes.json();
+      const f = json.fields || {};
+      const pingId = (f.pingId && f.pingId.stringValue) || '';
+      const senderId = (f.senderUserId && f.senderUserId.stringValue) || '';
+      const isDirect = Boolean(f.isDirect && f.isDirect.booleanValue);
+      const isCall = Boolean(f.isCall && f.isCall.booleanValue);
+      const recipientId = (f.recipientUserId && f.recipientUserId.stringValue) || '';
+      if (pingId && pingId !== lastSwChatPing) {
+        const hadPrev = Boolean(lastSwChatPing);
+        lastSwChatPing = pingId;
+        const targeted = (!sfConfig.userId || senderId !== sfConfig.userId) && (!isDirect || !sfConfig.userId || recipientId === sfConfig.userId);
+        if (hadPrev && targeted) {
+          await self.registration.showNotification((f.title && f.title.stringValue) || 'StaffFlow', {
+            body: (f.body && f.body.stringValue) || 'Bạn có tin nhắn hoặc cuộc gọi mới',
+            icon: './apple-touch-icon.png',
+            badge: './icon-192.png',
+            tag: isCall ? 'staffflow-call' : 'staffflow-chat-' + pingId,
+            renotify: true,
+            requireInteraction: isCall,
+            vibrate: isCall ? [500, 250, 500, 250, 500] : [220, 100, 220],
+          });
+        }
+      }
+    }
+    const bcRes = await fetch(base + 'schedule_broadcast');
+    if (bcRes.ok) {
+      const json = await bcRes.json();
+      const f = json.fields || {};
+      const bcId = (f.broadcastId && f.broadcastId.stringValue) || '';
+      const enabled = f.enabled ? Boolean(f.enabled.booleanValue) : true;
+      if (bcId && bcId !== lastSwScheduleBc) {
+        const hadPrev = Boolean(lastSwScheduleBc);
+        lastSwScheduleBc = bcId;
+        if (hadPrev && enabled) {
+          await self.registration.showNotification((f.title && f.title.stringValue) || 'StaffFlow – Lịch mới', {
+            body: (f.message && f.message.stringValue) || 'Quản lý vừa công bố lịch mới.',
+            icon: './apple-touch-icon.png',
+            badge: './icon-192.png',
+            tag: 'staffflow-schedule-' + bcId,
+            renotify: true,
+          });
+        }
+      }
+    }
+  } catch (e) {}
+}
+
+self.addEventListener('periodicsync', (event) => {
+  if (event.tag === 'staffflow-bg-check') {
+    event.waitUntil(checkBackgroundUpdates());
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);

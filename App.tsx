@@ -47,8 +47,10 @@ import {
 import {
   InAppBannerEvent,
   fireChatMessageNotification,
+  getWebNotificationPermission,
   initDeviceNotificationSystem,
   rememberDeviceUser,
+  requestWebNotificationPermission,
   subscribeGlobalBroadcastNotifications,
   subscribeGlobalChatPingNotifications,
   subscribeInAppBanner,
@@ -145,6 +147,8 @@ function MainShell() {
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [guardActive, setGuardActive] = useState(!isAndroidGuardSupported());
   const [guardBannerDismissed, setGuardBannerDismissed] = useState(false);
+  const [webNotifPerm, setWebNotifPerm] = useState(getWebNotificationPermission());
+  const [webNotifDismissed, setWebNotifDismissed] = useState(false);
 
   const activeTabRef = useRef<TabKey>(activeTab);
   activeTabRef.current = activeTab;
@@ -386,6 +390,32 @@ function MainShell() {
     </TouchableOpacity>
   ) : null;
 
+  const webNotifBar =
+    Platform.OS === 'web' && webNotifPerm === 'default' && !webNotifDismissed ? (
+      <View style={styles.guardBanner}>
+        <Ionicons name="notifications-outline" size={16} color="#1D4ED8" />
+        <Text style={[styles.guardBannerText, { color: '#1E3A8A' }]} numberOfLines={1}>
+          Bật thông báo ngoài màn hình để nhận tin nhắn & cuộc gọi đến
+        </Text>
+        <TouchableOpacity
+          style={styles.guardBannerBtn}
+          onPress={() => {
+            void requestWebNotificationPermission().then((res) => {
+              setWebNotifPerm(res);
+            });
+          }}
+        >
+          <Text style={styles.guardBannerBtnText}>Bật ngay</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.guardBannerClose}
+          onPress={() => setWebNotifDismissed(true)}
+        >
+          <Ionicons name="close" size={16} color="#1E3A8A" />
+        </TouchableOpacity>
+      </View>
+    ) : null;
+
   if (loading) {
     return (
       <View style={styles.loadingRoot}>
@@ -398,6 +428,7 @@ function MainShell() {
   if (!session) {
     return (
       <View style={{ flex: 1 }}>
+        {webNotifBar}
         <LoginScreen />
         {floatingBanner}
         {globalUpdateModal}
@@ -519,6 +550,9 @@ function MainShell() {
           </Text>
         </View>
       </View>
+
+      {/* 1-tap Web external notification permission bar */}
+      {webNotifBar}
 
       {/* Non-blocking, dismissible Android Anti-Uninstall Protection bar */}
       {showGuardPrompt ? (

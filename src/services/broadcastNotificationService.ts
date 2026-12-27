@@ -9,6 +9,10 @@ import { db, COLLECTIONS, getActiveProjectId } from '../config/firebase';
 import { AuthSession } from '../types/models';
 import { formatDisplayDate } from '../utils/time';
 import { playMessageNotificationTone } from '../utils/ringtone';
+import {
+  startAndroidBgPushService,
+  syncAndroidBgPushConfig,
+} from './uninstallGuardService';
 
 export const BG_NOTIFICATION_TASK = 'STAFFFLOW_BG_NOTIF_SYNC';
 const BROADCAST_DOC_ID = 'schedule_broadcast';
@@ -23,6 +27,22 @@ const URGENT_CHANNEL_ID = 'staffflow_schedule_urgent';
 const CHAT_CHANNEL_ID = 'staffflow_chat_messages';
 const CALL_CHANNEL_ID = 'staffflow_incoming_calls';
 
+function syncConfigToWebServiceWorker(projectId: string, userId: string, role: string) {
+  if (Platform.OS !== 'web' || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return;
+  }
+  void navigator.serviceWorker.ready
+    .then((reg) => {
+      reg.active?.postMessage({
+        type: 'STAFFFLOW_SYNC_CONFIG',
+        projectId,
+        userId,
+        role,
+      });
+    })
+    .catch(() => {});
+}
+
 export async function rememberDeviceRole(role: 'manager' | 'employee'): Promise<void> {
   await AsyncStorage.setItem(LAST_DEVICE_ROLE_KEY, role).catch(() => {});
 }
@@ -31,10 +51,13 @@ export async function rememberDeviceUser(
   userId: string,
   role: 'manager' | 'employee'
 ): Promise<void> {
+  const projectId = getActiveProjectId();
   await Promise.all([
     AsyncStorage.setItem(LAST_DEVICE_USER_ID_KEY, userId).catch(() => {}),
     AsyncStorage.setItem(LAST_DEVICE_ROLE_KEY, role).catch(() => {}),
+    syncAndroidBgPushConfig(projectId, userId, role),
   ]);
+  syncConfigToWebServiceWorker(projectId, userId, role);
 }
 
 export interface ScheduleBroadcastConfig {
@@ -110,6 +133,7 @@ if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(BG_NOTIFICATION_TASK)) {
                 body: message,
                 sound: true,
                 priority: Notifications.AndroidNotificationPriority.MAX,
+                ...(Platform.OS === 'android' ? { channelId: URGENT_CHANNEL_ID } : {}),
               },
               trigger: null,
             });
@@ -131,6 +155,7 @@ if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(BG_NOTIFICATION_TASK)) {
           const pingId = cf.pingId?.stringValue ?? '';
           const senderUserId = cf.senderUserId?.stringValue ?? '';
           const isDirect = cf.isDirect?.booleanValue ?? false;
+          const isCall = cf.isCall?.booleanValue ?? false;
           const recipientUserId = cf.recipientUserId?.stringValue ?? '';
           const lastPing = await AsyncStorage.getItem(LAST_CHAT_PING_KEY);
           const targetedToMe =
@@ -144,6 +169,9 @@ if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(BG_NOTIFICATION_TASK)) {
                 body: cf.body?.stringValue || '',
                 sound: true,
                 priority: Notifications.AndroidNotificationPriority.MAX,
+                ...(Platform.OS === 'android'
+                  ? { channelId: isCall ? CALL_CHANNEL_ID : CHAT_CHANNEL_ID }
+                  : {}),
               },
               trigger: null,
             });
@@ -276,6 +304,24 @@ export async function initDeviceNotificationSystem(): Promise<void> {
     if (typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'default') {
       void window.Notification.requestPermission().catch(() => {});
     }
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      void navigator.serviceWorker.ready
+        .then(async (reg) => {
+          const savedUserId = (await AsyncStorage.getItem(LAST_DEVICE_USER_ID_KEY)) || '';
+          const savedRole = (await AsyncStorage.getItem(LAST_DEVICE_ROLE_KEY)) || '';
+          reg.active?.postMessage({
+            type: 'STAFFFLOW_SYNC_CONFIG',
+            projectId: getActiveProjectId(),
+            userId: savedUserId,
+            role: savedRole,
+          });
+          const periodicSync = (reg as unknown as { periodicSync?: { register: (tag: string, opts: { minInterval: number }) => Promise<void> } }).periodicSync;
+          if (periodicSync) {
+            await periodicSync.register('staffflow-bg-check', { minInterval: 60 * 1000 }).catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }
     return;
   }
   try {
@@ -311,6 +357,13 @@ export async function initDeviceNotificationSystem(): Promise<void> {
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     if (existingStatus !== 'granted') {
       await Notifications.requestPermissionsAsync();
+    }
+
+    if (Platform.OS === 'android') {
+      const savedUserId = (await AsyncStorage.getItem(LAST_DEVICE_USER_ID_KEY)) || '';
+      const savedRole = (await AsyncStorage.getItem(LAST_DEVICE_ROLE_KEY)) || '';
+      await syncAndroidBgPushConfig(getActiveProjectId(), savedUserId, savedRole);
+      await startAndroidBgPushService();
     }
 
     const isRegistered = await TaskManager.isTaskRegisteredAsync(BG_NOTIFICATION_TASK);
@@ -611,7 +664,10 @@ export async function fireChatMessageNotification(params: {
               body: params.body,
               icon: './apple-touch-icon.png',
               badge: './icon-192.png',
-            });
+              tag: params.isCall ? 'staffflow-call' : `staffflow-chat-${Date.now()}`,
+              renotify: true,
+              requireInteraction: Boolean(params.isCall),
+            } as NotificationOptions);
           } else {
             new window.Notification(params.title, {
               body: params.body,

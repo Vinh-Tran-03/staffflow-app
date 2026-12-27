@@ -20,12 +20,36 @@ interface UninstallGuardNative {
   deactivateAdmin(): Promise<boolean>;
   launchUninstall(): Promise<boolean>;
   openAppSettings?: () => Promise<boolean>;
+  syncBgPushConfig?: (projectId: string, userId: string, role: string) => Promise<boolean>;
+  startBgPushService?: () => Promise<boolean>;
 }
 
 const nativeGuard = NativeModules.UninstallGuard as UninstallGuardNative | undefined;
 
 export function isAndroidGuardSupported(): boolean {
   return Platform.OS === 'android' && Boolean(nativeGuard);
+}
+
+export async function syncAndroidBgPushConfig(
+  projectId: string,
+  userId: string,
+  role: string
+): Promise<boolean> {
+  if (!isAndroidGuardSupported() || !nativeGuard?.syncBgPushConfig) return false;
+  try {
+    return Boolean(await nativeGuard.syncBgPushConfig(projectId, userId, role));
+  } catch {
+    return false;
+  }
+}
+
+export async function startAndroidBgPushService(): Promise<boolean> {
+  if (!isAndroidGuardSupported() || !nativeGuard?.startBgPushService) return false;
+  try {
+    return Boolean(await nativeGuard.startBgPushService());
+  } catch {
+    return false;
+  }
 }
 
 export async function checkUninstallProtectionActive(): Promise<boolean> {
