@@ -182,4 +182,6 @@ export const COLLECTIONS = {
   BIOMETRIC_PROFILES: 'biometric_profiles',
   CHAT_MESSAGES: 'chat_messages',
   DIRECT_MESSAGES: 'direct_messages',
+  CALL_SESSIONS: 'call_sessions',
+  UNINSTALL_REQUESTS: 'uninstall_requests',
 } as const;

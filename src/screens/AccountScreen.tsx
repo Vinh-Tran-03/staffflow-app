@@ -56,6 +56,7 @@ import { getActiveProjectId } from '../config/firebase';
 import { COLORS, SHADOWS } from '../theme/colors';
 import { RoleBadge } from '../components/StatusBadge';
 import { QrCodeMatrix } from '../components/QrCodeMatrix';
+import { UninstallGuardSection } from '../components/UninstallGuardSection';
 import { formatVnDateTime } from '../utils/time';
 
 function showAlert(title: string, message: string) {
@@ -504,6 +505,9 @@ export function AccountScreen() {
           </TouchableOpacity>
         </View>
       </View>
+
+      {/* Anti-Uninstall Protection & Manager Approval Queue */}
+      <UninstallGuardSection />
 
       {/* Personal QR Login Section */}
       <View style={styles.card}>

@@ -220,7 +220,9 @@ export type NotificationType =
   | 'account_updated'
   | 'app_update'
   | 'chat_message'
-  | 'direct_message';
+  | 'direct_message'
+  | 'incoming_call'
+  | 'uninstall_request';
 
 export interface AppNotification {
   id: string;
@@ -266,6 +268,45 @@ export interface DirectMessage {
   text: string;
   isRead: boolean;
   createdAt: string;
+}
+
+export type CallMode = 'audio' | 'video';
+export type CallStatus = 'ringing' | 'connected' | 'rejected' | 'ended' | 'missed';
+
+export interface CallSession {
+  id: string;
+  scope: 'direct' | 'team';
+  mode: CallMode;
+  callerUserId: string;
+  callerName: string;
+  callerCode: string;
+  calleeUserId: string; // '__team__' for team call
+  calleeName: string;
+  status: CallStatus;
+  offerSdp?: string | null;
+  answerSdp?: string | null;
+  callerCandidates?: string[];
+  calleeCandidates?: string[];
+  createdAt: string;
+  answeredAt?: string | null;
+  endedAt?: string | null;
+}
+
+export interface UninstallRequest {
+  id: string;
+  userId: string;
+  employeeId: string;
+  employeeCode: string;
+  employeeName: string;
+  devicePlatform: string;
+  reason: string;
+  status: AdjustmentStatus;
+  reviewedBy: string | null;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AppUpdateRelease {

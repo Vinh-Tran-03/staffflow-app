@@ -173,6 +173,8 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
     if (type === 'app_update') return 'cloud-download-outline';
     if (type === 'chat_message') return 'chatbubbles-outline';
     if (type === 'direct_message') return 'chatbubble-ellipses-outline';
+    if (type === 'incoming_call') return 'call-outline';
+    if (type === 'uninstall_request') return 'shield-checkmark-outline';
     if (type.startsWith('schedule')) return 'calendar-outline';
     if (type === 'attendance_alert') return 'warning-outline';
     if (type.startsWith('attendance')) return 'finger-print-outline';

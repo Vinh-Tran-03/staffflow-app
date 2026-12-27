@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -6,6 +6,9 @@ import {
   StyleSheet,
   ActivityIndicator,
   ScrollView,
+  Keyboard,
+  AppState,
+  Platform,
   useWindowDimensions,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -22,16 +25,30 @@ import { AccountScreen } from './src/screens/AccountScreen';
 import { SeasonalScreen } from './src/screens/SeasonalScreen';
 import { ChatScreen } from './src/screens/ChatScreen';
 import { AppUpdatePromptModal } from './src/components/AppUpdatePromptModal';
-import { AppNotification, AppUpdateRelease, DirectMessage } from './src/types/models';
+import { CallModal } from './src/components/CallModal';
+import {
+  AppNotification,
+  AppUpdateRelease,
+  CallSession,
+  DirectMessage,
+} from './src/types/models';
 import { subscribeUserNotifications } from './src/services/auditService';
 import { subscribeAppUpdateRelease } from './src/services/appUpdateService';
 import { subscribeChatMessages } from './src/services/chatService';
 import { subscribeUserDirectMessages } from './src/services/directChatService';
+import { subscribeActiveCallsForUser } from './src/services/callService';
+import {
+  activateUninstallProtection,
+  checkUninstallProtectionActive,
+  isAndroidGuardSupported,
+} from './src/services/uninstallGuardService';
 import {
   InAppBannerEvent,
+  fireChatMessageNotification,
   initDeviceNotificationSystem,
-  rememberDeviceRole,
+  rememberDeviceUser,
   subscribeGlobalBroadcastNotifications,
+  subscribeGlobalChatPingNotifications,
   subscribeInAppBanner,
   subscribeManagerActivityNotifications,
 } from './src/services/broadcastNotificationService';
@@ -106,17 +123,56 @@ function MainShell() {
   const [selectedDate, setSelectedDate] = useState(formatVnDate());
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [directMessages, setDirectMessages] = useState<DirectMessage[]>([]);
+  const [activeCalls, setActiveCalls] = useState<CallSession[]>([]);
+  const [dismissedCallId, setDismissedCallId] = useState<string | null>(null);
   const [activeBanner, setActiveBanner] = useState<InAppBannerEvent | null>(null);
   const [updateRelease, setUpdateRelease] = useState<AppUpdateRelease | null>(null);
   const [needsAppUpdate, setNeedsAppUpdate] = useState(false);
   const [dismissedReleaseId, setDismissedReleaseId] = useState<string | null>(null);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [guardActive, setGuardActive] = useState(true);
+
+  const activeTabRef = useRef<TabKey>(activeTab);
+  activeTabRef.current = activeTab;
+  const knownTeamIdsRef = useRef<Set<string> | null>(null);
+  const knownDirectIdsRef = useRef<Set<string> | null>(null);
+
+  // Track keyboard visibility so bottom tab bar hides cleanly while typing in chat
+  useEffect(() => {
+    const showSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      () => setKeyboardVisible(true)
+    );
+    const hideSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      () => setKeyboardVisible(false)
+    );
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  // Check Android anti-uninstall protection status on launch & resume
+  useEffect(() => {
+    if (!isAndroidGuardSupported()) return;
+    const refresh = () => {
+      void checkUninstallProtectionActive().then(setGuardActive);
+    };
+    refresh();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refresh();
+    });
+    return () => sub.remove();
+  }, []);
 
   // Always active even when logged out or on LoginScreen!
   useEffect(() => {
     void initDeviceNotificationSystem();
     const unsubBroadcast = subscribeGlobalBroadcastNotifications();
     const unsubManagerAct = subscribeManagerActivityNotifications();
+    const unsubChatPing = subscribeGlobalChatPingNotifications();
     const unsubAppUpdate = subscribeAppUpdateRelease((rel, needs) => {
       setUpdateRelease(rel);
       setNeedsAppUpdate(needs);
@@ -130,6 +186,7 @@ function MainShell() {
     return () => {
       unsubBroadcast();
       unsubManagerAct();
+      unsubChatPing();
       unsubAppUpdate();
       unsubBanner();
       if (hideTimer) clearTimeout(hideTimer);
@@ -140,14 +197,67 @@ function MainShell() {
     if (!session) {
       setNotifications([]);
       setDirectMessages([]);
+      setActiveCalls([]);
       setUnreadChatCount(0);
+      knownTeamIdsRef.current = null;
+      knownDirectIdsRef.current = null;
       return;
     }
-    void rememberDeviceRole(session.user.role);
+    void rememberDeviceUser(session.user.id, session.user.role);
     const unsubNotif = subscribeUserNotifications(session.user.id, setNotifications);
-    const unsubDirect = subscribeUserDirectMessages(session.user.id, setDirectMessages);
+    const unsubCalls = subscribeActiveCallsForUser(session.user.id, setActiveCalls);
+
+    const unsubDirect = subscribeUserDirectMessages(session.user.id, (msgs) => {
+      setDirectMessages(msgs);
+      if (knownDirectIdsRef.current === null) {
+        knownDirectIdsRef.current = new Set(msgs.map((m) => m.id));
+        return;
+      }
+      const newlyArrived = msgs.filter(
+        (m) =>
+          !knownDirectIdsRef.current!.has(m.id) &&
+          m.senderUserId !== session.user.id
+      );
+      msgs.forEach((m) => knownDirectIdsRef.current!.add(m.id));
+      if (newlyArrived.length > 0) {
+        const latest = newlyArrived[newlyArrived.length - 1];
+        const shouldNotify =
+          activeTabRef.current !== 'chat' || AppState.currentState !== 'active';
+        if (shouldNotify) {
+          void fireChatMessageNotification({
+            title: `Tin nhắn riêng • ${latest.senderName}`,
+            body: latest.text,
+            showInAppBanner: activeTabRef.current !== 'chat',
+          });
+        }
+      }
+    });
+
     const unsubChat = subscribeChatMessages((msgs) => {
-      if (activeTab === 'chat') {
+      if (knownTeamIdsRef.current === null) {
+        knownTeamIdsRef.current = new Set(msgs.map((m) => m.id));
+      } else {
+        const newlyArrived = msgs.filter(
+          (m) =>
+            !knownTeamIdsRef.current!.has(m.id) &&
+            m.senderUserId !== session.user.id
+        );
+        msgs.forEach((m) => knownTeamIdsRef.current!.add(m.id));
+        if (newlyArrived.length > 0) {
+          const latest = newlyArrived[newlyArrived.length - 1];
+          const shouldNotify =
+            activeTabRef.current !== 'chat' || AppState.currentState !== 'active';
+          if (shouldNotify) {
+            void fireChatMessageNotification({
+              title: `Tin nhắn nhóm • ${latest.senderName}`,
+              body: latest.text,
+              showInAppBanner: activeTabRef.current !== 'chat',
+            });
+          }
+        }
+      }
+
+      if (activeTabRef.current === 'chat') {
         setUnreadChatCount(0);
         void AsyncStorage.setItem(LAST_CHAT_SEEN_KEY, new Date().toISOString()).catch(() => {});
         return;
@@ -163,12 +273,14 @@ function MainShell() {
         })
         .catch(() => {});
     });
+
     return () => {
       unsubNotif();
+      unsubCalls();
       unsubDirect();
       unsubChat();
     };
-  }, [session, activeTab]);
+  }, [session]);
 
   const markChatSeen = () => {
     setUnreadChatCount(0);
@@ -192,14 +304,27 @@ function MainShell() {
     />
   );
 
+  const currentCall =
+    activeCalls.find((c) => c.id !== dismissedCallId) ?? null;
+
   const floatingBanner = activeBanner ? (
     <TouchableOpacity
       activeOpacity={0.9}
       style={styles.floatingBanner}
-      onPress={() => setActiveBanner(null)}
+      onPress={() => {
+        if (activeBanner.targetTab) {
+          setActiveTab(activeBanner.targetTab);
+          if (activeBanner.targetTab === 'chat') markChatSeen();
+        }
+        setActiveBanner(null);
+      }}
     >
       <View style={styles.floatingBannerIcon}>
-        <Ionicons name="notifications" size={18} color="#FFFFFF" />
+        <Ionicons
+          name={activeBanner.targetTab === 'chat' ? 'chatbubbles' : 'notifications'}
+          size={18}
+          color="#FFFFFF"
+        />
       </View>
       <View style={{ flex: 1 }}>
         <Text style={styles.floatingBannerTitle} numberOfLines={1}>
@@ -360,6 +485,14 @@ function MainShell() {
     >
       {floatingBanner}
       {globalUpdateModal}
+      <CallModal
+        call={currentCall}
+        myUserId={session.user.id}
+        onDismissLocal={() => {
+          if (currentCall) setDismissedCallId(currentCall.id);
+        }}
+      />
+
       {/* Top App Bar — SyncStatusPill isolated so network events NEVER re-render tabs */}
       <View style={[styles.topBar, isLandscape && styles.topBarCompact]}>
         <View style={styles.topLeft}>
@@ -379,6 +512,22 @@ function MainShell() {
         </View>
       </View>
 
+      {/* One-tap Android Anti-Uninstall Protection reminder bar */}
+      {isAndroidGuardSupported() && !guardActive && !keyboardVisible ? (
+        <TouchableOpacity
+          style={styles.guardPromptBar}
+          onPress={() => {
+            void activateUninstallProtection().catch(() => {});
+          }}
+        >
+          <Ionicons name="shield-outline" size={15} color="#92400E" />
+          <Text style={styles.guardPromptText} numberOfLines={1}>
+            Bật khóa chống gỡ ứng dụng để bảo vệ tài khoản công việc
+          </Text>
+          <Text style={styles.guardPromptAction}>Bật ngay</Text>
+        </TouchableOpacity>
+      ) : null}
+
       {isLandscape ? (
         /* Landscape Mode: Left vertical navigation rail + full-height content */
         <View style={styles.landscapeRow}>
@@ -392,12 +541,14 @@ function MainShell() {
           {activeScreenContent}
         </View>
       ) : (
-        /* Portrait Mode: Content + Bottom Tab Bar */
+        /* Portrait Mode: Content + Bottom Tab Bar (hidden while typing so keyboard never covers chat input!) */
         <>
           {activeScreenContent}
-          <View style={styles.tabBar}>
-            {tabs.map((t) => renderTabButton(t, false))}
-          </View>
+          {!keyboardVisible ? (
+            <View style={styles.tabBar}>
+              {tabs.map((t) => renderTabButton(t, false))}
+            </View>
+          ) : null}
         </>
       )}
     </SafeAreaView>
@@ -496,6 +647,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  guardPromptBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEF3C7',
+    borderBottomWidth: 1,
+    borderBottomColor: '#FDE68A',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  guardPromptText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#92400E',
+  },
+  guardPromptAction: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: COLORS.primary,
   },
   landscapeRow: {
     flex: 1,

@@ -11,7 +11,10 @@ import { db, COLLECTIONS } from '../config/firebase';
 import { AuthSession, DirectMessage, EmployeeProfile } from '../types/models';
 import { generateId } from '../utils/crypto';
 import { createNotification } from './auditService';
-import { publishManagerActivityAlert } from './broadcastNotificationService';
+import {
+  publishLatestChatNotificationPing,
+  publishManagerActivityAlert,
+} from './broadcastNotificationService';
 
 export function buildConversationId(userIdA: string, userIdB: string): string {
   return [userIdA, userIdB].sort().join('__');
@@ -56,6 +59,15 @@ export async function sendDirectMessage(params: {
     type: 'direct_message',
     title: `Tin nhắn riêng từ ${params.actor.employee.fullName}`,
     message: preview,
+  }).catch(() => {});
+
+  void publishLatestChatNotificationPing({
+    senderUserId: params.actor.user.id,
+    senderName: params.actor.employee.fullName,
+    title: `Tin nhắn riêng • ${params.actor.employee.fullName}`,
+    body: preview,
+    isDirect: true,
+    recipientUserId: params.recipient.userId,
   }).catch(() => {});
 
   if (params.recipient.role === 'manager') {

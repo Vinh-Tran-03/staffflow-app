@@ -12,13 +12,28 @@ import { formatDisplayDate } from '../utils/time';
 export const BG_NOTIFICATION_TASK = 'STAFFFLOW_BG_NOTIF_SYNC';
 const BROADCAST_DOC_ID = 'schedule_broadcast';
 const MANAGER_ACTIVITY_DOC_ID = 'manager_activity_broadcast';
+const CHAT_BROADCAST_DOC_ID = 'latest_chat_broadcast';
 const LAST_BROADCAST_KEY = '@staffflow_last_broadcast_id_v1';
 const LAST_MANAGER_ACTIVITY_KEY = '@staffflow_last_mgr_activity_id_v1';
+const LAST_CHAT_PING_KEY = '@staffflow_last_chat_ping_id_v1';
 const LAST_DEVICE_ROLE_KEY = '@staffflow_last_device_role_v1';
+const LAST_DEVICE_USER_ID_KEY = '@staffflow_last_device_user_id_v1';
 const URGENT_CHANNEL_ID = 'staffflow_schedule_urgent';
+const CHAT_CHANNEL_ID = 'staffflow_chat_messages';
+const CALL_CHANNEL_ID = 'staffflow_incoming_calls';
 
 export async function rememberDeviceRole(role: 'manager' | 'employee'): Promise<void> {
   await AsyncStorage.setItem(LAST_DEVICE_ROLE_KEY, role).catch(() => {});
+}
+
+export async function rememberDeviceUser(
+  userId: string,
+  role: 'manager' | 'employee'
+): Promise<void> {
+  await Promise.all([
+    AsyncStorage.setItem(LAST_DEVICE_USER_ID_KEY, userId).catch(() => {}),
+    AsyncStorage.setItem(LAST_DEVICE_ROLE_KEY, role).catch(() => {}),
+  ]);
 }
 
 export interface ScheduleBroadcastConfig {
@@ -39,7 +54,19 @@ export interface ManagerActivityBroadcast {
   updatedAt: string;
 }
 
-// Configure foreground presentation so urgent schedule notifications always show heads-up banner + sound
+export interface ChatBroadcastPing {
+  pingId: string;
+  senderUserId: string;
+  senderName: string;
+  title: string;
+  body: string;
+  isDirect: boolean;
+  recipientUserId: string; // '' for team chat
+  isCall: boolean;
+  updatedAt: string;
+}
+
+// Configure foreground presentation so urgent schedule & chat notifications always show heads-up banner + sound
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowAlert: true,
@@ -52,7 +79,7 @@ Notifications.setNotificationHandler({
 
 /**
  * Defines background task that runs even when the app is closed or user is logged out,
- * checking Firestore REST endpoint for new high-priority schedule broadcasts & manager activity alerts.
+ * checking Firestore REST endpoint for new high-priority schedule broadcasts, chat pings, & manager alerts.
  */
 if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(BG_NOTIFICATION_TASK)) {
   TaskManager.defineTask(BG_NOTIFICATION_TASK, async () => {
@@ -90,7 +117,41 @@ if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(BG_NOTIFICATION_TASK)) {
         }
       }
 
-      // 2. If this device belongs to a Manager, also check manager activity stream
+      // 2. Check latest chat / call ping (even when app is closed or logged out!)
+      const lastUserId = await AsyncStorage.getItem(LAST_DEVICE_USER_ID_KEY);
+      const chatUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${COLLECTIONS.SYSTEM_CONFIG}/${CHAT_BROADCAST_DOC_ID}`;
+      const chatRes = await fetch(chatUrl);
+      if (chatRes.ok) {
+        const chatJson = (await chatRes.json()) as {
+          fields?: Record<string, { stringValue?: string; booleanValue?: boolean }>;
+        };
+        const cf = chatJson?.fields;
+        if (cf) {
+          const pingId = cf.pingId?.stringValue ?? '';
+          const senderUserId = cf.senderUserId?.stringValue ?? '';
+          const isDirect = cf.isDirect?.booleanValue ?? false;
+          const recipientUserId = cf.recipientUserId?.stringValue ?? '';
+          const lastPing = await AsyncStorage.getItem(LAST_CHAT_PING_KEY);
+          const targetedToMe =
+            (!lastUserId || senderUserId !== lastUserId) &&
+            (!isDirect || !lastUserId || recipientUserId === lastUserId);
+          if (pingId && lastPing !== pingId && targetedToMe) {
+            await AsyncStorage.setItem(LAST_CHAT_PING_KEY, pingId);
+            await Notifications.scheduleNotificationAsync({
+              content: {
+                title: cf.title?.stringValue || 'Tin nhắn trò chuyện mới',
+                body: cf.body?.stringValue || '',
+                sound: true,
+                priority: Notifications.AndroidNotificationPriority.MAX,
+              },
+              trigger: null,
+            });
+            gotNewData = true;
+          }
+        }
+      }
+
+      // 3. If this device belongs to a Manager, also check manager activity stream
       const lastRole = await AsyncStorage.getItem(LAST_DEVICE_ROLE_KEY);
       if (lastRole === 'manager') {
         const actUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${COLLECTIONS.SYSTEM_CONFIG}/${MANAGER_ACTIVITY_DOC_ID}`;
@@ -131,6 +192,7 @@ export interface InAppBannerEvent {
   id: string;
   title: string;
   body: string;
+  targetTab?: 'chat' | 'notifications' | 'account';
   createdAt: number;
 }
 
@@ -143,11 +205,16 @@ export function subscribeInAppBanner(
   return () => bannerListeners.delete(listener);
 }
 
-function emitInAppBanner(title: string, body: string) {
+function emitInAppBanner(
+  title: string,
+  body: string,
+  targetTab?: InAppBannerEvent['targetTab']
+) {
   const ev: InAppBannerEvent = {
     id: `bn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     title,
     body,
+    targetTab,
     createdAt: Date.now(),
   };
   bannerListeners.forEach((fn) => {
@@ -217,6 +284,23 @@ export async function initDeviceNotificationSystem(): Promise<void> {
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 300, 150, 300],
         lightColor: '#1D4ED8',
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        bypassDnd: true,
+        sound: 'default',
+      });
+      await Notifications.setNotificationChannelAsync(CHAT_CHANNEL_ID, {
+        name: 'Tin nhắn trò chuyện (Nhóm & Riêng 1-1)',
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 220, 100, 220],
+        lightColor: '#2563EB',
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        sound: 'default',
+      });
+      await Notifications.setNotificationChannelAsync(CALL_CHANNEL_ID, {
+        name: 'Cuộc gọi đến thời gian thực',
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 500, 250, 500, 250, 500],
+        lightColor: '#16A34A',
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         bypassDnd: true,
         sound: 'default',
@@ -457,6 +541,149 @@ export function subscribeManagerActivityNotifications(): () => void {
         if (lastSeen === data.activityId) return;
         await AsyncStorage.setItem(LAST_MANAGER_ACTIVITY_KEY, data.activityId);
         await fireLocalUrgentNotification(data.title, data.message, false);
+      })();
+    },
+    () => {}
+  );
+}
+
+/**
+ * Publishes a lightweight chat/call ping document so devices (including background/logged-out)
+ * receive immediate external OS & Web notifications for new messages or incoming calls.
+ */
+export async function publishLatestChatNotificationPing(params: {
+  senderUserId: string;
+  senderName: string;
+  title: string;
+  body: string;
+  isDirect: boolean;
+  recipientUserId: string;
+  isCall?: boolean;
+}): Promise<void> {
+  try {
+    const payload: ChatBroadcastPing = {
+      pingId: `cp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      senderUserId: params.senderUserId,
+      senderName: params.senderName,
+      title: params.title,
+      body: params.body,
+      isDirect: params.isDirect,
+      recipientUserId: params.recipientUserId,
+      isCall: Boolean(params.isCall),
+      updatedAt: new Date().toISOString(),
+    };
+    await setDoc(doc(db, COLLECTIONS.SYSTEM_CONFIG, CHAT_BROADCAST_DOC_ID), payload);
+  } catch {
+    // Non-blocking
+  }
+}
+
+/**
+ * Fires both an in-app tappable banner (jumping straight to Chat) AND an external OS / Web push
+ * notification with sound & vibration so users never miss chat messages or incoming calls.
+ */
+export async function fireChatMessageNotification(params: {
+  title: string;
+  body: string;
+  isCall?: boolean;
+  showInAppBanner?: boolean;
+}): Promise<void> {
+  if (params.showInAppBanner !== false) {
+    emitInAppBanner(params.title, params.body, 'chat');
+  }
+
+  if (Platform.OS === 'web') {
+    playWebNotificationChime();
+    if (
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      window.Notification.permission === 'granted'
+    ) {
+      try {
+        if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
+          const reg = await Promise.race([
+            navigator.serviceWorker.ready,
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1000)),
+          ]);
+          if (reg && 'showNotification' in reg) {
+            await reg.showNotification(params.title, {
+              body: params.body,
+              icon: './apple-touch-icon.png',
+              badge: './icon-192.png',
+            });
+          } else {
+            new window.Notification(params.title, {
+              body: params.body,
+              icon: './apple-touch-icon.png',
+            });
+          }
+        } else {
+          new window.Notification(params.title, {
+            body: params.body,
+            icon: './apple-touch-icon.png',
+          });
+        }
+      } catch {
+        // Fallback already shown via floating banner
+      }
+    }
+    return;
+  }
+
+  try {
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: params.title,
+        body: params.body,
+        sound: true,
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        ...(Platform.OS === 'android'
+          ? { channelId: params.isCall ? CALL_CHANNEL_ID : CHAT_CHANNEL_ID }
+          : {}),
+      },
+      trigger: null,
+    });
+  } catch {
+    // Ignore scheduling error
+  }
+}
+
+/**
+ * Subscribes the device to real-time chat/call pings even when logged out (LoginScreen).
+ */
+export function subscribeGlobalChatPingNotifications(): () => void {
+  let initialized = false;
+  return onSnapshot(
+    doc(db, COLLECTIONS.SYSTEM_CONFIG, CHAT_BROADCAST_DOC_ID),
+    (snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data() as ChatBroadcastPing;
+      if (!data.pingId) return;
+
+      void (async () => {
+        const lastSeen = await AsyncStorage.getItem(LAST_CHAT_PING_KEY);
+        if (!initialized) {
+          initialized = true;
+          if (!lastSeen) {
+            await AsyncStorage.setItem(LAST_CHAT_PING_KEY, data.pingId);
+            return;
+          }
+        }
+        if (lastSeen === data.pingId) return;
+        const myUserId = await AsyncStorage.getItem(LAST_DEVICE_USER_ID_KEY);
+        if (myUserId && data.senderUserId === myUserId) {
+          await AsyncStorage.setItem(LAST_CHAT_PING_KEY, data.pingId);
+          return;
+        }
+        if (data.isDirect && myUserId && data.recipientUserId !== myUserId) {
+          return;
+        }
+        await AsyncStorage.setItem(LAST_CHAT_PING_KEY, data.pingId);
+        await fireChatMessageNotification({
+          title: data.title,
+          body: data.body,
+          isCall: data.isCall,
+        });
       })();
     },
     () => {}

@@ -9,6 +9,7 @@ import { db, COLLECTIONS } from '../config/firebase';
 import { AuthSession, ChatMessage } from '../types/models';
 import { generateId } from '../utils/crypto';
 import { publishAppUpdateRelease } from './appUpdateService';
+import { publishLatestChatNotificationPing } from './broadcastNotificationService';
 
 export function subscribeChatMessages(
   callback: (messages: ChatMessage[]) => void
@@ -46,6 +47,14 @@ export async function sendTextChatMessage(params: {
     createdAt: new Date().toISOString(),
   };
   await setDoc(doc(db, COLLECTIONS.CHAT_MESSAGES, id), msg);
+  void publishLatestChatNotificationPing({
+    senderUserId: params.actor.user.id,
+    senderName: params.actor.employee.fullName,
+    title: `Tin nhắn nhóm • ${params.actor.employee.fullName}`,
+    body: clean.length > 140 ? `${clean.slice(0, 140)}...` : clean,
+    isDirect: false,
+    recipientUserId: '',
+  }).catch(() => {});
   return msg;
 }
 

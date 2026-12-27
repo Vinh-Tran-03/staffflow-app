@@ -43,7 +43,7 @@ fs.writeFileSync(
 );
 
 // 4. Write lightweight Service Worker (network-first so updates appear immediately)
-const swCode = `const CACHE_NAME = 'staffflow-ios-pwa-v0.0.12';
+const swCode = `const CACHE_NAME = 'staffflow-ios-pwa-v0.0.13';
 self.addEventListener('install', (event) => {
   self.skipWaiting();
 });
@@ -214,4 +214,221 @@ const smartIosInstallerScript = `
 
 html = html.replace('</body>', `${smartIosInstallerScript}</body>`);
 fs.writeFileSync(indexPath, html, 'utf8');
-console.log('Prepared Universal iOS PWA successfully in dist-web/');
+
+// 7. Generate self-contained WebRTC P2P Call Bridge (call.html) for Native Android/iOS WebView <-> Web/PWA
+const callHtml = `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>StaffFlow Call</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #020617; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+    }
+    .stage { flex: 1; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; gap: 12px; }
+    video#remoteVideo { width: 100%; height: 100%; object-fit: cover; border-radius: 14px; background: #0f172a; }
+    video#localVideo {
+      position: absolute; right: 16px; bottom: 16px; width: 100px; height: 136px;
+      object-fit: cover; border-radius: 12px; border: 2px solid #38bdf8; transform: scaleX(-1); background: #020617;
+    }
+    .avatar {
+      width: 96px; height: 96px; border-radius: 48px; background: #1e293b; border: 2px solid #38bdf8;
+      display: flex; align-items: center; justify-content: center; font-size: 36px; font-weight: 800; color: #38bdf8;
+    }
+    .status { font-size: 14px; color: #94a3b8; text-align: center; }
+    .controls { display: flex; justify-content: center; gap: 18px; padding: 14px; background: #0f172a; }
+    button {
+      border: none; border-radius: 999px; padding: 12px 18px; font-weight: 700; font-size: 13px;
+      color: #fff; background: #1e293b; cursor: pointer;
+    }
+    button.active { background: #475569; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="stage" id="audioStage">
+    <div class="avatar" id="peerInitial">SF</div>
+    <div class="status" id="statusText">Đang khởi tạo âm thanh thời gian thực...</div>
+  </div>
+  <div class="stage hidden" id="videoStage">
+    <video id="remoteVideo" autoplay playsinline></video>
+    <video id="localVideo" autoplay playsinline muted></video>
+  </div>
+  <audio id="remoteAudio" autoplay playsinline></audio>
+  <div class="controls">
+    <button id="muteBtn">Tắt Micro</button>
+    <button id="camBtn" class="hidden">Tắt Camera</button>
+  </div>
+  <script>
+    (async function () {
+      const qs = new URLSearchParams(window.location.search);
+      const callId = qs.get('callId') || '';
+      const role = qs.get('role') || 'caller';
+      const mode = qs.get('mode') || 'audio';
+      const projectId = qs.get('projectId') || 'dtdmb1';
+      const peer = qs.get('peer') || 'StaffFlow';
+      const docUrl = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(projectId) + '/databases/(default)/documents/call_sessions/' + encodeURIComponent(callId);
+
+      const statusEl = document.getElementById('statusText');
+      const peerInit = document.getElementById('peerInitial');
+      const audioStage = document.getElementById('audioStage');
+      const videoStage = document.getElementById('videoStage');
+      const remoteVideo = document.getElementById('remoteVideo');
+      const localVideo = document.getElementById('localVideo');
+      const remoteAudio = document.getElementById('remoteAudio');
+      const muteBtn = document.getElementById('muteBtn');
+      const camBtn = document.getElementById('camBtn');
+
+      peerInit.textContent = (peer.trim().slice(0, 2) || 'SF').toUpperCase();
+      if (mode === 'video') {
+        audioStage.classList.add('hidden');
+        videoStage.classList.remove('hidden');
+        camBtn.classList.remove('hidden');
+      }
+
+      if (!callId) {
+        statusEl.textContent = 'Thiếu mã phòng cuộc gọi.';
+        return;
+      }
+
+      let localStream = null;
+      let muted = false;
+      let camOff = false;
+      const localCandidates = [];
+      const seenRemoteCandidates = new Set();
+      let remoteSdpApplied = false;
+
+      async function patchFields(fields, mask) {
+        const params = mask.map((m) => 'updateMask.fieldPaths=' + encodeURIComponent(m)).join('&');
+        await fetch(docUrl + '?' + params, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields }),
+        });
+      }
+
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: mode === 'video' });
+        if (mode === 'video') {
+          localVideo.srcObject = localStream;
+          localVideo.play().catch(() => {});
+        }
+      } catch (e) {
+        statusEl.textContent = 'Vui lòng cấp quyền Micro/Camera để gọi điện (' + (e && e.message ? e.message : '') + ')';
+        return;
+      }
+
+      muteBtn.onclick = () => {
+        muted = !muted;
+        localStream.getAudioTracks().forEach((t) => (t.enabled = !muted));
+        muteBtn.textContent = muted ? 'Bật Micro' : 'Tắt Micro';
+        muteBtn.classList.toggle('active', muted);
+      };
+      camBtn.onclick = () => {
+        camOff = !camOff;
+        localStream.getVideoTracks().forEach((t) => (t.enabled = !camOff));
+        camBtn.textContent = camOff ? 'Bật Camera' : 'Tắt Camera';
+        camBtn.classList.toggle('active', camOff);
+      };
+
+      const pc = new RTCPeerConnection({
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+        ],
+      });
+
+      localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+
+      pc.ontrack = (ev) => {
+        const s = ev.streams[0];
+        if (!s) return;
+        if (mode === 'video') {
+          remoteVideo.srcObject = s;
+          remoteVideo.play().catch(() => {});
+        } else {
+          remoteAudio.srcObject = s;
+          remoteAudio.play().catch(() => {});
+        }
+        statusEl.textContent = 'Đã kết nối âm thanh thời gian thực';
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'connected') statusEl.textContent = 'Đã kết nối thời gian thực';
+        else if (pc.connectionState === 'connecting') statusEl.textContent = 'Đang kết nối...';
+      };
+
+      let flushTimer = null;
+      pc.onicecandidate = (ev) => {
+        if (!ev.candidate) return;
+        localCandidates.push(JSON.stringify(ev.candidate.toJSON()));
+        if (flushTimer) clearTimeout(flushTimer);
+        flushTimer = setTimeout(() => {
+          const fieldName = role === 'caller' ? 'callerCandidates' : 'calleeCandidates';
+          patchFields(
+            { [fieldName]: { arrayValue: { values: localCandidates.map((c) => ({ stringValue: c })) } } },
+            [fieldName]
+          ).catch(() => {});
+        }, 350);
+      };
+
+      if (role === 'caller') {
+        statusEl.textContent = 'Đang đổ chuông...';
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await patchFields({ offerSdp: { stringValue: JSON.stringify(offer) } }, ['offerSdp']);
+      } else {
+        statusEl.textContent = 'Đang nhận tín hiệu cuộc gọi...';
+      }
+
+      async function poll() {
+        try {
+          const res = await fetch(docUrl);
+          if (!res.ok) return;
+          const json = await res.json();
+          const f = json.fields || {};
+          if (role === 'callee' && !remoteSdpApplied && f.offerSdp && f.offerSdp.stringValue) {
+            remoteSdpApplied = true;
+            const offer = JSON.parse(f.offerSdp.stringValue);
+            await pc.setRemoteDescription(new RTCSessionDescription(offer));
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            await patchFields(
+              {
+                answerSdp: { stringValue: JSON.stringify(answer) },
+                status: { stringValue: 'connected' },
+                answeredAt: { stringValue: new Date().toISOString() },
+              },
+              ['answerSdp', 'status', 'answeredAt']
+            );
+          }
+          if (role === 'caller' && !remoteSdpApplied && f.answerSdp && f.answerSdp.stringValue) {
+            remoteSdpApplied = true;
+            const answer = JSON.parse(f.answerSdp.stringValue);
+            await pc.setRemoteDescription(new RTCSessionDescription(answer));
+          }
+          const remoteField = role === 'caller' ? f.calleeCandidates : f.callerCandidates;
+          const values = (remoteField && remoteField.arrayValue && remoteField.arrayValue.values) || [];
+          for (const item of values) {
+            const raw = item.stringValue;
+            if (!raw || seenRemoteCandidates.has(raw)) continue;
+            seenRemoteCandidates.add(raw);
+            if (pc.remoteDescription) {
+              pc.addIceCandidate(new RTCIceCandidate(JSON.parse(raw))).catch(() => {});
+            }
+          }
+        } catch (e) {}
+      }
+
+      setInterval(poll, 1200);
+      poll();
+    })();
+  </script>
+</body>
+</html>`;
+fs.writeFileSync(path.join(DIST, 'call.html'), callHtml, 'utf8');
+console.log('Prepared Universal iOS PWA & WebRTC call.html successfully in dist-web/');
+

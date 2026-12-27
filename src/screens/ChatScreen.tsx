@@ -7,6 +7,7 @@ import {
   TextInput,
   TouchableOpacity,
   KeyboardAvoidingView,
+  Keyboard,
   Platform,
   Modal,
   Switch,
@@ -29,6 +30,7 @@ import {
   sendTextChatMessage,
   subscribeChatMessages,
 } from '../services/chatService';
+import { startRealtimeCall } from '../services/callService';
 import { performAutoUpdate } from '../services/appUpdateService';
 import { DirectChatPanel } from '../components/DirectChatPanel';
 import { COLORS, SHADOWS } from '../theme/colors';
@@ -47,7 +49,7 @@ function suggestNextVersion(current: string): string {
   if (parts.length === 3) {
     return `${parts[0]}.${parts[1]}.${parts[2] + 1}`;
   }
-  return '0.0.13';
+  return '0.0.14';
 }
 
 interface Props {
@@ -63,6 +65,7 @@ export function ChatScreen({ onMarkSeen, directMessages = [] }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
+  const [callingTeam, setCallingTeam] = useState(false);
 
   // Manager update broadcast modal state
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
@@ -101,7 +104,34 @@ export function ChatScreen({ onMarkSeen, directMessages = [] }: Props) {
     }
   }, [messages.length]);
 
+  // Auto-scroll to bottom when keyboard opens so typed message & latest chat stay clearly visible
+  useEffect(() => {
+    const showEv = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const sub = Keyboard.addListener(showEv, () => {
+      setTimeout(() => {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      }, 90);
+    });
+    return () => sub.remove();
+  }, []);
+
   if (!session) return null;
+
+  const handleStartTeamCall = async () => {
+    if (callingTeam) return;
+    setCallingTeam(true);
+    try {
+      await startRealtimeCall({
+        actor: session,
+        mode: 'audio',
+        scope: 'team',
+      });
+    } catch (err: unknown) {
+      showAlert('Không thể gọi nhóm', err instanceof Error ? err.message : 'Lỗi kết nối');
+    } finally {
+      setCallingTeam(false);
+    }
+  };
 
   const handleSendText = async () => {
     if (!inputText.trim() || sending) return;
@@ -185,8 +215,8 @@ export function ChatScreen({ onMarkSeen, directMessages = [] }: Props) {
   return (
     <KeyboardAvoidingView
       style={styles.root}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={90}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 92 : 68}
     >
       {/* Header */}
       <View style={styles.header}>
@@ -198,9 +228,17 @@ export function ChatScreen({ onMarkSeen, directMessages = [] }: Props) {
             </View>
           </View>
           <Text style={styles.headerSub}>
-            Trao đổi công việc & nhận yêu cầu cập nhật ứng dụng trực tiếp
+            Trao đổi công việc, gọi điện trực tiếp & nhận cập nhật ứng dụng
           </Text>
         </View>
+
+        <TouchableOpacity
+          style={styles.teamCallBtn}
+          onPress={handleStartTeamCall}
+          disabled={callingTeam}
+        >
+          <Ionicons name="call" size={16} color="#FFFFFF" />
+        </TouchableOpacity>
 
         {isManager ? (
           <TouchableOpacity
@@ -278,6 +316,7 @@ export function ChatScreen({ onMarkSeen, directMessages = [] }: Props) {
             ref={scrollRef}
             style={styles.feed}
             contentContainerStyle={styles.feedContent}
+            keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator
             persistentScrollbar
           >
@@ -632,6 +671,14 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: COLORS.textSecondary,
     marginTop: 2,
+  },
+  teamCallBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#16A34A',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   updateBroadcastBtn: {
     flexDirection: 'row',

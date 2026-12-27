@@ -7,6 +7,7 @@ import {
   TextInput,
   TouchableOpacity,
   KeyboardAvoidingView,
+  Keyboard,
   Platform,
   Alert,
   ActivityIndicator,
@@ -14,13 +15,14 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
-import { DirectMessage, EmployeeProfile } from '../types/models';
+import { CallMode, DirectMessage, EmployeeProfile } from '../types/models';
 import { subscribeEmployees } from '../services/authService';
 import {
   buildConversationId,
   markConversationRead,
   sendDirectMessage,
 } from '../services/directChatService';
+import { startRealtimeCall } from '../services/callService';
 import { COLORS, SHADOWS } from '../theme/colors';
 import { formatVnDateTime } from '../utils/time';
 
@@ -53,6 +55,7 @@ export function DirectChatPanel({ messages }: Props) {
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
+  const [calling, setCalling] = useState(false);
 
   const threadScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
 
@@ -61,6 +64,17 @@ export function DirectChatPanel({ messages }: Props) {
       setEmployees(list);
     });
     return unsub;
+  }, []);
+
+  // Auto-scroll to latest message whenever soft keyboard opens so input & latest bubble stay visible
+  useEffect(() => {
+    const showEv = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const sub = Keyboard.addListener(showEv, () => {
+      setTimeout(() => {
+        threadScrollRef.current?.scrollToEnd({ animated: true });
+      }, 90);
+    });
+    return () => sub.remove();
   }, []);
 
   const myUserId = session?.user.id ?? '';
@@ -144,6 +158,23 @@ export function DirectChatPanel({ messages }: Props) {
   }, [activeThread.length, selectedUserId]);
 
   if (!session) return null;
+
+  const handleStartCall = async (mode: CallMode) => {
+    if (!activeContact || calling) return;
+    setCalling(true);
+    try {
+      await startRealtimeCall({
+        actor: session,
+        mode,
+        scope: 'direct',
+        callee: activeContact,
+      });
+    } catch (err: unknown) {
+      showAlert('Không thể gọi điện', err instanceof Error ? err.message : 'Lỗi kết nối');
+    } finally {
+      setCalling(false);
+    }
+  };
 
   const handleSend = async () => {
     if (!activeContact || !inputText.trim() || sending) return;
@@ -284,8 +315,8 @@ export function DirectChatPanel({ messages }: Props) {
     return (
       <KeyboardAvoidingView
         style={styles.threadPane}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={100}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 100 : 72}
       >
         {/* Conversation Header */}
         <View style={styles.threadHeader}>
@@ -325,6 +356,20 @@ export function DirectChatPanel({ messages }: Props) {
                   : activeContact.position || 'Nhân viên'}
             </Text>
           </View>
+          <TouchableOpacity
+            style={styles.callIconBtn}
+            onPress={() => handleStartCall('audio')}
+            disabled={calling}
+          >
+            <Ionicons name="call" size={17} color="#FFFFFF" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.callIconBtn, styles.videoCallIconBtn]}
+            onPress={() => handleStartCall('video')}
+            disabled={calling}
+          >
+            <Ionicons name="videocam" size={17} color="#FFFFFF" />
+          </TouchableOpacity>
         </View>
 
         {/* Messages */}
@@ -332,6 +377,7 @@ export function DirectChatPanel({ messages }: Props) {
           ref={threadScrollRef}
           style={styles.threadScroll}
           contentContainerStyle={styles.threadScrollContent}
+          keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator
           persistentScrollbar
         >
@@ -632,6 +678,17 @@ const styles = StyleSheet.create({
   threadMeta: {
     fontSize: 11.5,
     color: COLORS.textSecondary,
+  },
+  callIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#16A34A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  videoCallIconBtn: {
+    backgroundColor: COLORS.primary,
   },
   threadScroll: {
     flex: 1,

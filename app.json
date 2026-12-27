@@ -2,7 +2,7 @@
   "expo": {
     "name": "StaffFlow",
     "slug": "staffflow-app",
-    "version": "0.0.12",
+    "version": "0.0.13",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -10,14 +10,16 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.staffflow.app",
       "infoPlist": {
-        "NSCameraUsageDescription": "StaffFlow cần quyền camera để chụp ảnh lịch làm việc, chấm công khuôn mặt FaceNet512 và quét mã QR đăng nhập.",
+        "NSCameraUsageDescription": "StaffFlow cần quyền camera để chụp ảnh lịch làm việc, chấm công khuôn mặt FaceNet512, gọi video và quét mã QR đăng nhập.",
+        "NSMicrophoneUsageDescription": "StaffFlow cần quyền micro để thực hiện cuộc gọi thoại và video thời gian thực trong nhóm trò chuyện.",
         "NSPhotoLibraryUsageDescription": "StaffFlow cần quyền thư viện ảnh để tải ảnh lịch làm việc lên hệ thống.",
         "NSFaceIDUsageDescription": "StaffFlow cần quyền sinh trắc học để xác thực chấm công vào/ra ca."
       }
     },
     "android": {
       "package": "com.staffflow.app",
-      "versionCode": 12,
+      "versionCode": 13,
+      "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "INTERNET",
         "ACCESS_NETWORK_STATE",
@@ -25,6 +27,8 @@
         "CHANGE_WIFI_STATE",
         "CHANGE_NETWORK_STATE",
         "CAMERA",
+        "RECORD_AUDIO",
+        "MODIFY_AUDIO_SETTINGS",
         "READ_EXTERNAL_STORAGE",
         "READ_MEDIA_IMAGES",
         "POST_NOTIFICATIONS",
@@ -60,7 +64,8 @@
           "cameraPermission": "StaffFlow cần quyền camera để quét mã QR đăng nhập."
         }
       ],
-      "expo-sharing"
+      "expo-sharing",
+      "./plugins/withAndroidUninstallGuard"
     ]
   }
 }
