@@ -15,8 +15,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.staffflow.app
         PRODUCT_NAME: StaffFlow
-        MARKETING_VERSION: "0.0.16"
-        CURRENT_PROJECT_VERSION: "16"
+        MARKETING_VERSION: "0.0.17"
+        CURRENT_PROJECT_VERSION: "17"
         IPHONEOS_DEPLOYMENT_TARGET: "15.0"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"

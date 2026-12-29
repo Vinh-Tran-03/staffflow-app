@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build-ios15-ipa:
-    name: Build StaffFlow-v0.0.16-iOS15-unsigned.ipa
+    name: Build StaffFlow-v0.0.17-iOS15-unsigned.ipa
     runs-on: macos-latest
     timeout-minutes: 20
 
@@ -93,22 +93,22 @@ jobs:
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
           cd build
-          zip -qr ../StaffFlow-v0.0.16-iOS15-unsigned.ipa Payload
-          ls -lh ../StaffFlow-v0.0.16-iOS15-unsigned.ipa
+          zip -qr ../StaffFlow-v0.0.17-iOS15-unsigned.ipa Payload
+          ls -lh ../StaffFlow-v0.0.17-iOS15-unsigned.ipa
 
       - name: Upload iOS 15+ IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: StaffFlow-v0.0.16-iOS15-unsigned-ipa
-          path: ios15-native/StaffFlow-v0.0.16-iOS15-unsigned.ipa
+          name: StaffFlow-v0.0.17-iOS15-unsigned-ipa
+          path: ios15-native/StaffFlow-v0.0.17-iOS15-unsigned.ipa
           retention-days: 30
 
-      - name: Publish GitHub Release v0.0.16-ios15
+      - name: Publish GitHub Release v0.0.17-ios15
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v0.0.16-ios15"
+          TAG="v0.0.17-ios15"
           gh release delete "$TAG" --yes 2>/dev/null || true
-          gh release create "$TAG" ios15-native/StaffFlow-v0.0.16-iOS15-unsigned.ipa \
-            --title "StaffFlow v0.0.16 – iOS 15.0+ / iOS 15.8.8 (Unsigned IPA)" \
-            --notes "Bản cài đặt iOS v0.0.16 tương thích từ iOS 15.0 trở lên (bao gồm iOS 15.8.8 đến iOS 18+). Hỗ trợ xoay ngang, nhắn tin riêng 1-1, gọi thoại/video thời gian thực và thông báo ngoài màn hình."
+          gh release create "$TAG" ios15-native/StaffFlow-v0.0.17-iOS15-unsigned.ipa \
+            --title "StaffFlow v0.0.17 – iOS 15.0+ / iOS 15.8.8 (Unsigned IPA)" \
+            --notes "Bản cài đặt iOS v0.0.17 tương thích từ iOS 15.0 trở lên (bao gồm iOS 15.8.8 đến iOS 18+). Hỗ trợ xoay ngang, nhắn tin riêng 1-1, gọi thoại/video thời gian thực và thông báo ngoài màn hình."
