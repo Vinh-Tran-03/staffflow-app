@@ -49,7 +49,10 @@ interface Props {
 export function DirectChatPanel({ messages }: Props) {
   const { session } = useAuth();
   const { width, height } = useWindowDimensions();
-  const isSplitPane = width > height && width >= 640;
+  // Use side-by-side split pane only when wide enough for both sidebar and thread;
+  // on narrower landscape phones use full-screen single-pane with Back button so nothing gets cramped.
+  const isSplitPane = width > height && width >= 720;
+  const splitSidebarWidth = Math.max(210, Math.min(270, Math.round(width * 0.32)));
   const { extraBottomPadding } = useSmartKeyboardOffset();
 
   const [employees, setEmployees] = useState<EmployeeProfile[]>([]);
@@ -126,13 +129,6 @@ export function DirectChatPanel({ messages }: Props) {
     [employees, selectedUserId]
   );
 
-  // Auto-select first contact in landscape split-pane mode
-  useEffect(() => {
-    if (isSplitPane && !selectedUserId && contacts.length > 0) {
-      setSelectedUserId(contacts[0].userId);
-    }
-  }, [isSplitPane, selectedUserId, contacts]);
-
   const activeThread = useMemo(() => {
     if (!activeContact || !myUserId) return [];
     const convId = buildConversationId(myUserId, activeContact.userId);
@@ -197,7 +193,13 @@ export function DirectChatPanel({ messages }: Props) {
   };
 
   const renderContactList = () => (
-    <View style={[styles.listPane, isSplitPane && styles.listPaneSplit]}>
+    <View
+      style={
+        isSplitPane
+          ? [styles.listPaneSplit, { width: splitSidebarWidth }]
+          : styles.listPaneSingle
+      }
+    >
       <View style={styles.searchBox}>
         <Ionicons name="search-outline" size={16} color={COLORS.textMuted} />
         <TextInput
@@ -325,14 +327,12 @@ export function DirectChatPanel({ messages }: Props) {
       >
         {/* Conversation Header */}
         <View style={styles.threadHeader}>
-          {!isSplitPane ? (
-            <TouchableOpacity
-              style={styles.backBtn}
-              onPress={() => setSelectedUserId(null)}
-            >
-              <Ionicons name="arrow-back" size={20} color={COLORS.text} />
-            </TouchableOpacity>
-          ) : null}
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() => setSelectedUserId(null)}
+          >
+            <Ionicons name="arrow-back" size={20} color={COLORS.text} />
+          </TouchableOpacity>
           <View
             style={[
               styles.avatarSmall,
@@ -499,13 +499,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: COLORS.bg,
   },
-  listPane: {
+  listPaneSingle: {
     flex: 1,
     backgroundColor: COLORS.surface,
   },
   listPaneSplit: {
-    flex: 0,
-    width: 270,
+    flexGrow: 0,
+    flexShrink: 0,
+    backgroundColor: COLORS.surface,
     borderRightWidth: 1,
     borderRightColor: COLORS.border,
   },
