@@ -43,7 +43,7 @@ fs.writeFileSync(
 );
 
 // 4. Write Service Worker (network-first + external notification click & background check)
-const swCode = `const CACHE_NAME = 'staffflow-ios-pwa-v0.0.17';
+const swCode = `const CACHE_NAME = 'staffflow-ios-pwa-v0.0.18';
 let sfConfig = { projectId: 'dtdmb1', userId: '', role: '' };
 let lastSwChatPing = '';
 let lastSwScheduleBc = '';

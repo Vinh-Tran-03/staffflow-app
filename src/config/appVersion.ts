@@ -1,5 +1,5 @@
-export const APP_VERSION = '0.0.17';
-export const APP_VERSION_CODE = 17;
+export const APP_VERSION = '0.0.18';
+export const APP_VERSION_CODE = 18;
 
 export const DEFAULT_ANDROID_UPDATE_URL =
   'https://github.com/Vinh-Tran-03/staffflow-app/releases/latest';

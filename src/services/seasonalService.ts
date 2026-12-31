@@ -360,3 +360,151 @@ export function subscribeSeasonalEditRequests(
     () => callback([])
   );
 }
+
+const SEASONAL_REMINDER_LOG_DOC = 'seasonal_reminder_log';
+
+/**
+ * Returns the target week to check seasonal registrations for:
+ * - On Thursday (T5), Friday (T6), Saturday (T7), or Sunday (CN) -> targets NEXT week (T2 -> CN).
+ * - On Mon–Wed -> targets the CURRENT week.
+ */
+export function getSeasonalReminderTargetWeek(todayStr?: string): {
+  today: string;
+  dayOfWeek: number; // 0=CN, 1=T2, ..., 4=T5, 5=T6, 6=T7
+  isThuOrFri: boolean;
+  targetWeekDates: string[];
+  weekLabel: string;
+} {
+  const { formatVnDate, getWeekDates, shiftDateByDays } = require('../utils/time');
+  const today: string = todayStr || formatVnDate();
+  const [y, m, d] = today.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+  const dayOfWeek = dt.getUTCDay(); // 0=Sun, 4=Thu (T5), 5=Fri (T6)
+  const isThuOrFri = dayOfWeek === 4 || dayOfWeek === 5;
+  // From Thursday onward, remind for NEXT week's schedule
+  const anchorDate = dayOfWeek === 0 || dayOfWeek >= 4 ? shiftDateByDays(today, 7) : today;
+  const targetWeekDates: string[] = getWeekDates(anchorDate);
+  const startLabel = formatDisplayDate(targetWeekDates[0]).slice(0, 5);
+  const endLabel = formatDisplayDate(targetWeekDates[6]).slice(0, 5);
+  return {
+    today,
+    dayOfWeek,
+    isThuOrFri,
+    targetWeekDates,
+    weekLabel: `${startLabel} - ${endLabel}`,
+  };
+}
+
+export function findUnregisteredSeasonalEmployees(
+  employees: import('../types/models').EmployeeProfile[],
+  registrations: SeasonalRegistration[],
+  targetWeekDates: string[]
+): import('../types/models').EmployeeProfile[] {
+  const dateSet = new Set(targetWeekDates);
+  const registeredEmpIds = new Set<string>();
+  registrations.forEach((r) => {
+    if (dateSet.has(r.date)) {
+      registeredEmpIds.add(r.employeeId);
+    }
+  });
+  return employees
+    .filter((e) => e.isSeasonal && e.status === 'active' && !registeredEmpIds.has(e.id))
+    .sort(compareByExcelOrder);
+}
+
+export async function sendSeasonalRegistrationReminders(params: {
+  actor: AuthSession;
+  unregistered: import('../types/models').EmployeeProfile[];
+  weekLabel: string;
+  targetStartDate: string;
+  isAuto?: boolean;
+}): Promise<number> {
+  if (params.unregistered.length === 0) return 0;
+  const { publishLatestChatNotificationPing } = require('./broadcastNotificationService');
+
+  const title = `Nhắc đăng ký lịch thời vụ tuần ${params.weekLabel}`;
+  const body = `Bạn chưa đăng ký lịch làm việc cho tuần ${params.weekLabel}. Vui lòng vào mục Thời vụ để đăng ký sớm!`;
+
+  await Promise.all(
+    params.unregistered.map(async (emp) => {
+      if (!emp.userId) return;
+      await createNotification({
+        recipientUserId: emp.userId,
+        type: 'schedule_updated',
+        title,
+        message: body,
+        relatedDate: params.targetStartDate,
+      }).catch(() => {});
+
+      await publishLatestChatNotificationPing({
+        senderUserId: params.actor.user.id,
+        senderName: params.actor.employee.fullName,
+        title,
+        body,
+        isDirect: true,
+        recipientUserId: emp.userId,
+        isCall: false,
+      }).catch(() => {});
+    })
+  );
+
+  void writeAuditLog({
+    actorUserId: params.actor.user.id,
+    actorName: params.actor.employee.fullName,
+    action: params.isAuto ? 'AUTO_SEASONAL_REMINDER' : 'MANUAL_SEASONAL_REMINDER',
+    targetType: 'seasonal_registrations',
+    targetId: params.targetStartDate,
+    note: `Đã nhắc ${params.unregistered.length} NV thời vụ chưa đăng ký tuần ${params.weekLabel}: ${params.unregistered.map((e) => e.fullName).join(', ')}`,
+  }).catch(() => {});
+
+  return params.unregistered.length;
+}
+
+/**
+ * Automatically reminds unregistered seasonal employees once per day on Thursday (T5) & Friday (T6)
+ * for next week's schedule. Safe to call when Manager opens SeasonalScreen or app.
+ */
+export async function runAutoSeasonalReminderIfDue(params: {
+  actor: AuthSession;
+  employees: import('../types/models').EmployeeProfile[];
+  registrations: SeasonalRegistration[];
+}): Promise<{ sentCount: number; weekLabel: string }> {
+  const info = getSeasonalReminderTargetWeek();
+  if (!info.isThuOrFri || params.actor.user.role !== 'manager') {
+    return { sentCount: 0, weekLabel: info.weekLabel };
+  }
+  const unregistered = findUnregisteredSeasonalEmployees(
+    params.employees,
+    params.registrations,
+    info.targetWeekDates
+  );
+  if (unregistered.length === 0) {
+    return { sentCount: 0, weekLabel: info.weekLabel };
+  }
+
+  const logRef = doc(db, COLLECTIONS.SYSTEM_CONFIG, SEASONAL_REMINDER_LOG_DOC);
+  const logSnap = await getDoc(logRef);
+  const lastDate = logSnap.exists()
+    ? String((logSnap.data() as { lastRemindedDate?: string }).lastRemindedDate || '')
+    : '';
+  if (lastDate === info.today) {
+    return { sentCount: 0, weekLabel: info.weekLabel };
+  }
+
+  await setDoc(logRef, {
+    lastRemindedDate: info.today,
+    weekLabel: info.weekLabel,
+    count: unregistered.length,
+    updatedAt: new Date().toISOString(),
+  });
+
+  const sentCount = await sendSeasonalRegistrationReminders({
+    actor: params.actor,
+    unregistered,
+    weekLabel: info.weekLabel,
+    targetStartDate: info.targetWeekDates[0],
+    isAuto: true,
+  });
+
+  return { sentCount, weekLabel: info.weekLabel };
+}

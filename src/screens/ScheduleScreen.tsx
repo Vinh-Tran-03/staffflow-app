@@ -632,6 +632,26 @@ export function ScheduleScreen({ selectedDate, onChangeDate }: Props) {
                         </View>
                       );
                     })}
+                    <View style={[styles.tr, { backgroundColor: COLORS.primaryLight, borderTopWidth: 1.5, borderTopColor: COLORS.primary }]}>
+                      <Text
+                        style={[
+                          styles.td,
+                          { width: 477, textAlign: 'right', paddingRight: 10, fontWeight: '800', color: COLORS.primary },
+                        ]}
+                      >
+                        TỔNG GIỜ LÀM TOÀN LỊCH
+                      </Text>
+                      <Text
+                        style={[
+                          styles.td,
+                          { width: 68, textAlign: 'center', fontWeight: '900', color: COLORS.primary },
+                        ]}
+                      >
+                        {Math.round(
+                          rows.reduce((sum, r) => sum + (r.isOff ? 0 : r.calculatedTotalHours || 0), 0) * 100
+                        ) / 100}h
+                      </Text>
+                    </View>
                   </View>
                 </ScrollView>
               </View>
@@ -1104,6 +1124,25 @@ export function ScheduleScreen({ selectedDate, onChangeDate }: Props) {
                 </TouchableOpacity>
               );
             })}
+            <View
+              style={[
+                styles.listRowItem,
+                {
+                  backgroundColor: COLORS.primaryLight,
+                  borderColor: COLORS.primary,
+                  justifyContent: 'space-between',
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 13.5, fontWeight: '800', color: COLORS.primary }}>
+                TỔNG GIỜ LÀM TOÀN LỊCH ({rows.filter((r) => !r.isOff).length} NV đi làm)
+              </Text>
+              <Text style={{ fontSize: 15, fontWeight: '900', color: COLORS.primary }}>
+                {Math.round(
+                  rows.reduce((sum, r) => sum + (r.isOff ? 0 : r.calculatedTotalHours || 0), 0) * 100
+                ) / 100}h
+              </Text>
+            </View>
           </View>
         ) : (
           <ScrollView horizontal showsHorizontalScrollIndicator style={styles.tableScroll}>
@@ -1169,6 +1208,55 @@ export function ScheduleScreen({ selectedDate, onChangeDate }: Props) {
                   </TouchableOpacity>
                 );
               })}
+              <View
+                style={[
+                  styles.tr,
+                  {
+                    backgroundColor: COLORS.primaryLight,
+                    borderTopWidth: 1.5,
+                    borderTopColor: COLORS.primary,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.td,
+                    {
+                      width: 477,
+                      textAlign: 'right',
+                      paddingRight: 10,
+                      fontWeight: '800',
+                      color: COLORS.primary,
+                    },
+                  ]}
+                >
+                  TỔNG CỘNG GIỜ LÀM
+                </Text>
+                <Text
+                  style={[
+                    styles.td,
+                    {
+                      width: 72,
+                      textAlign: 'center',
+                      fontWeight: '900',
+                      fontSize: 13.5,
+                      color: COLORS.primary,
+                    },
+                  ]}
+                >
+                  {Math.round(
+                    rows.reduce((sum, r) => sum + (r.isOff ? 0 : r.calculatedTotalHours || 0), 0) * 100
+                  ) / 100}h
+                </Text>
+                <Text
+                  style={[
+                    styles.td,
+                    { width: 84, textAlign: 'center', fontSize: 11, fontWeight: '700', color: COLORS.primary },
+                  ]}
+                >
+                  {rows.filter((r) => !r.isOff).length} NV
+                </Text>
+              </View>
             </View>
           </ScrollView>
         )}

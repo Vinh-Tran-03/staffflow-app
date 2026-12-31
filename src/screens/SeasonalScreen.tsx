@@ -21,11 +21,15 @@ import {
 } from '../types/models';
 import { subscribeEmployees } from '../services/authService';
 import {
+  findUnregisteredSeasonalEmployees,
+  getSeasonalReminderTargetWeek,
   getSelfEditStatus,
   requestSeasonalEdit,
   reviewSeasonalEditRequest,
+  runAutoSeasonalReminderIfDue,
   saveSeasonalRegistration,
   saveWeeklySeasonalRegistrations,
+  sendSeasonalRegistrationReminders,
   setSeasonalViewAllPermission,
   subscribeSeasonalEditRequests,
   subscribeSeasonalRegistrations,
@@ -69,6 +73,8 @@ export function SeasonalScreen({ selectedDate, onChangeDate }: Props) {
     updatedAt: '',
   });
   const [togglingViewAll, setTogglingViewAll] = useState(false);
+  const [sendingReminder, setSendingReminder] = useState(false);
+  const [autoRemindedNotice, setAutoRemindedNotice] = useState<string | null>(null);
   const [registrations, setRegistrations] = useState<SeasonalRegistration[]>([]);
   const [editRequests, setEditRequests] = useState<SeasonalEditRequest[]>([]);
   const [employees, setEmployees] = useState<EmployeeProfile[]>([]);
@@ -91,6 +97,16 @@ export function SeasonalScreen({ selectedDate, onChangeDate }: Props) {
   const [saving, setSaving] = useState(false);
 
   const weekDates = useMemo(() => getWeekDates(selectedDate), [selectedDate]);
+  const reminderInfo = useMemo(() => getSeasonalReminderTargetWeek(), []);
+  const unregisteredSeasonal = useMemo(
+    () =>
+      findUnregisteredSeasonalEmployees(
+        employees,
+        registrations,
+        reminderInfo.targetWeekDates
+      ),
+    [employees, registrations, reminderInfo]
+  );
 
   useEffect(() => {
     return subscribeSeasonalVisibilityConfig((cfg) => {
@@ -116,6 +132,24 @@ export function SeasonalScreen({ selectedDate, onChangeDate }: Props) {
       unsubEmp();
     };
   }, [session, isManager, canViewAllTeam]);
+
+  // Auto-remind unregistered seasonal employees on Thursday (T5) & Friday (T6) for upcoming week
+  useEffect(() => {
+    if (!session || !isManager || employees.length === 0) return;
+    void runAutoSeasonalReminderIfDue({
+      actor: session,
+      employees,
+      registrations,
+    })
+      .then((res) => {
+        if (res.sentCount > 0) {
+          setAutoRemindedNotice(
+            `Hệ thống đã tự động nhắc ${res.sentCount} NV thời vụ chưa đăng ký lịch tuần ${res.weekLabel}.`
+          );
+        }
+      })
+      .catch(() => {});
+  }, [session, isManager, employees, registrations]);
 
   const myRegByDate = useMemo(() => {
     const map = new Map<string, SeasonalRegistration>();
@@ -380,6 +414,108 @@ export function SeasonalScreen({ selectedDate, onChangeDate }: Props) {
               <Ionicons name="chevron-forward" size={20} color={COLORS.text} />
             </TouchableOpacity>
           </View>
+        </View>
+
+        {/* Auto & Manual Weekly Seasonal Registration Reminder (Thu/Fri T5-T6) */}
+        <View style={styles.card}>
+          <View style={styles.rowBetween}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sectionTitle}>
+                Nhắc đăng ký lịch tuần {reminderInfo.weekLabel}
+              </Text>
+              <Text style={styles.subtitle}>
+                Tự động nhắc NV thời vụ chưa đăng ký vào Thứ 5 & Thứ 6 hàng tuần
+              </Text>
+            </View>
+            <View
+              style={[
+                styles.timePill,
+                {
+                  backgroundColor:
+                    unregisteredSeasonal.length > 0 ? COLORS.warningBg : COLORS.successBg,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.timePillText,
+                  {
+                    color:
+                      unregisteredSeasonal.length > 0
+                        ? COLORS.warningText
+                        : COLORS.successText,
+                  },
+                ]}
+              >
+                {unregisteredSeasonal.length > 0
+                  ? `${unregisteredSeasonal.length} chưa ĐK`
+                  : 'Đã ĐK đủ'}
+              </Text>
+            </View>
+          </View>
+
+          {autoRemindedNotice ? (
+            <Text style={{ fontSize: 12, color: COLORS.successText, fontWeight: '700', marginTop: 6 }}>
+              ✓ {autoRemindedNotice}
+            </Text>
+          ) : null}
+
+          {unregisteredSeasonal.length > 0 ? (
+            <View style={{ marginTop: 10, gap: 8 }}>
+              <Text style={{ fontSize: 12.5, color: COLORS.textSecondary, lineHeight: 18 }}>
+                Chưa đăng ký tuần {reminderInfo.weekLabel}:{' '}
+                <Text style={{ fontWeight: '800', color: COLORS.text }}>
+                  {unregisteredSeasonal.map((e) => e.fullName).join(', ')}
+                </Text>
+              </Text>
+              <TouchableOpacity
+                style={[
+                  styles.smallBtn,
+                  {
+                    backgroundColor: COLORS.primary,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    paddingVertical: 10,
+                  },
+                  sendingReminder && { opacity: 0.6 },
+                ]}
+                disabled={sendingReminder}
+                onPress={async () => {
+                  setSendingReminder(true);
+                  try {
+                    const cnt = await sendSeasonalRegistrationReminders({
+                      actor: session,
+                      unregistered: unregisteredSeasonal,
+                      weekLabel: reminderInfo.weekLabel,
+                      targetStartDate: reminderInfo.targetWeekDates[0],
+                      isAuto: false,
+                    });
+                    showAlert(
+                      'Đã gửi nhắc nhở',
+                      `Đã gửi thông báo nhắc đăng ký lịch tuần ${reminderInfo.weekLabel} đến ${cnt} nhân viên thời vụ.`
+                    );
+                  } catch (err: unknown) {
+                    showAlert('Lỗi', err instanceof Error ? err.message : 'Không thể gửi nhắc nhở');
+                  } finally {
+                    setSendingReminder(false);
+                  }
+                }}
+              >
+                <Ionicons name="notifications-outline" size={16} color="#FFFFFF" />
+                <Text style={styles.smallBtnText}>
+                  {sendingReminder
+                    ? 'Đang gửi nhắc nhở...'
+                    : `Gửi thông báo nhắc ngay (${unregisteredSeasonal.length} NV)`}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <Text style={{ fontSize: 12.5, color: COLORS.successText, fontWeight: '700', marginTop: 8 }}>
+              ✅ Tất cả nhân viên thời vụ đều đã đăng ký lịch tuần {reminderInfo.weekLabel}.
+            </Text>
+          )}
         </View>
 
         {/* Pending Edit Requests from Seasonal Staff */}

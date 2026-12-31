@@ -65,6 +65,8 @@ export interface ScheduleBroadcastConfig {
   voiceEnabled: boolean;
   title: string;
   message: string;
+  dispatchTitle?: string;
+  dispatchMessage?: string;
   broadcastId: string;
   date: string | null;
   updatedBy: string;
@@ -480,7 +482,11 @@ export function subscribeGlobalBroadcastNotifications(
         const lastSeen = await AsyncStorage.getItem(LAST_BROADCAST_KEY);
         if (lastSeen === cfg.broadcastId) return;
         await AsyncStorage.setItem(LAST_BROADCAST_KEY, cfg.broadcastId);
-        await fireLocalUrgentNotification(cfg.title, cfg.message, cfg.voiceEnabled);
+        await fireLocalUrgentNotification(
+          cfg.dispatchTitle || cfg.title,
+          cfg.dispatchMessage || cfg.message,
+          cfg.voiceEnabled
+        );
       })();
     },
     () => onConfigUpdate?.(null)
@@ -507,11 +513,18 @@ export async function saveBroadcastSettings(params: {
     ? `bc_${Date.now()}`
     : prev?.broadcastId || `bc_init`;
 
+  const fixedTitle = params.title.trim() || 'THÔNG BÁO LỊCH TRỰC MỚI';
+  const fixedMessage =
+    params.message.trim() ||
+    'Quản lý vừa công bố lịch trực mới. Mọi nhân viên vui lòng kiểm tra ca làm ngay.';
+
   const payload: ScheduleBroadcastConfig = {
     enabled: params.enabled,
     voiceEnabled: params.voiceEnabled,
-    title: params.title.trim() || 'StaffFlow – Thông báo lịch làm việc',
-    message: params.message.trim() || 'Quản lý vừa cập nhật lịch làm việc mới.',
+    title: fixedTitle,
+    message: fixedMessage,
+    dispatchTitle: fixedTitle,
+    dispatchMessage: fixedMessage,
     broadcastId,
     date: prev?.date ?? null,
     updatedBy: params.actor.employee.fullName,
@@ -534,20 +547,31 @@ export async function broadcastSchedulePublished(params: {
       return; // Manager explicitly disabled broadcast alerts
     }
     const displayDate = formatDisplayDate(params.date);
+    // Keep Manager's saved fixed title & message completely intact — only Manager can change them!
+    const savedTitle =
+      existing?.title?.trim() || 'THÔNG BÁO LỊCH TRỰC MỚI';
+    const savedMessage =
+      existing?.message?.trim() ||
+      'Quản lý vừa công bố lịch trực mới ({date}). Mọi nhân viên vui lòng kiểm tra ca làm ngay.';
+
+    const dispatchTitle = savedTitle.includes('{date}')
+      ? savedTitle.replace(/\{date\}/g, displayDate)
+      : savedTitle;
+    const dispatchMessage = savedMessage.includes('{date}')
+      ? savedMessage.replace(/\{date\}/g, displayDate)
+      : savedMessage;
+
     const payload: ScheduleBroadcastConfig = {
       enabled: existing?.enabled ?? true,
       voiceEnabled: existing?.voiceEnabled ?? true,
-      title: params.isUpdate
-        ? `CẬP NHẬT LỊCH TRỰC NGÀY ${displayDate}`
-        : `LỊCH TRỰC MỚI NGÀY ${displayDate}`,
-      message:
-        existing?.message?.trim() && existing.message.includes('{date}')
-          ? existing.message.replace(/\{date\}/g, displayDate)
-          : `Quản lý ${params.actor.employee.fullName} vừa công bố lịch trực ngày ${displayDate}. Mọi nhân viên vui lòng kiểm tra ca làm ngay.`,
+      title: savedTitle,
+      message: savedMessage,
+      dispatchTitle,
+      dispatchMessage,
       broadcastId: `bc_${Date.now()}`,
       date: params.date,
-      updatedBy: params.actor.employee.fullName,
-      updatedAt: new Date().toISOString(),
+      updatedBy: existing?.updatedBy || params.actor.employee.fullName,
+      updatedAt: existing?.updatedAt || new Date().toISOString(),
     };
     await setDoc(doc(db, COLLECTIONS.SYSTEM_CONFIG, BROADCAST_DOC_ID), payload);
   } catch {

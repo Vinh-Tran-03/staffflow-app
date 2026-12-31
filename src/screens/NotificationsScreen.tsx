@@ -220,7 +220,7 @@ export function NotificationsScreen({ notifications, onNavigateToDate }: Props) 
             </Text>
           </View>
           <Text style={styles.bcSub}>
-            Gửi thông báo mức cao đến tất cả máy (Android, iOS, Desktop và bản Web, kể cả khi đã đăng xuất). Quản lý có thể sửa nội dung hoặc tắt bất cứ lúc nào.
+            Tiêu đề và nội dung bên dưới được lưu cố định — khi công bố lịch mới hệ thống sẽ giữ nguyên mẫu bạn đã lưu (chỉ thay đổi khi Quản lý chủ động sửa & bấm Lưu).
           </Text>
 
           <View style={styles.switchRow}>

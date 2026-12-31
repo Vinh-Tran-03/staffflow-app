@@ -18,6 +18,8 @@ import {
 } from '../services/attendanceService';
 import {
   buildMonthlySummaries,
+  exportDetailedMonthlyExcel,
+  exportDetailedMonthlyPdf,
   exportMonthlyExcel,
   exportMonthlyPdf,
 } from '../services/reportService';
@@ -53,6 +55,7 @@ export function ReportsScreen() {
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [selectedEmpId, setSelectedEmpId] = useState<string>('all');
   const [searchName, setSearchName] = useState('');
+  const [expandedEmpId, setExpandedEmpId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
@@ -82,6 +85,21 @@ export function ReportsScreen() {
     }
     return list;
   }, [allSummaries, isManager, selectedEmpId, searchName]);
+
+  const recordsByEmp = useMemo(() => {
+    const map = new Map<string, AttendanceRecord[]>();
+    records.forEach((r) => {
+      const arr = map.get(r.employeeId) ?? [];
+      arr.push(r);
+      map.set(r.employeeId, arr);
+    });
+    map.forEach((arr) =>
+      arr.sort((a, b) =>
+        a.date === b.date ? a.shiftIndex - b.shiftIndex : a.date.localeCompare(b.date)
+      )
+    );
+    return map;
+  }, [records]);
 
   const totals = useMemo(() => {
     return visibleSummaries.reduce(
@@ -152,6 +170,46 @@ export function ReportsScreen() {
       });
     } catch (err: unknown) {
       showAlert('Lỗi xuất PDF', err instanceof Error ? err.message : 'Không thể xuất PDF');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleExportDetailedExcel = async () => {
+    if (!session) return;
+    setExporting(true);
+    try {
+      const fileName = await exportDetailedMonthlyExcel({
+        actor: session,
+        month,
+        scopeLabel,
+        summaries: visibleSummaries,
+        records,
+      });
+      showAlert(
+        'Xuất báo cáo chi tiết thành công',
+        `Đã tạo tệp ${fileName} (gồm 3 sheet: Tổng hợp tháng, Chi tiết từng ngày làm & Bảng ma trận ngày 01–31).`
+      );
+    } catch (err: unknown) {
+      showAlert('Lỗi xuất Excel chi tiết', err instanceof Error ? err.message : 'Không thể xuất file');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleExportDetailedPdf = async () => {
+    if (!session) return;
+    setExporting(true);
+    try {
+      await exportDetailedMonthlyPdf({
+        actor: session,
+        month,
+        scopeLabel,
+        summaries: visibleSummaries,
+        records,
+      });
+    } catch (err: unknown) {
+      showAlert('Lỗi xuất PDF chi tiết', err instanceof Error ? err.message : 'Không thể xuất PDF');
     } finally {
       setExporting(false);
     }
@@ -283,6 +341,27 @@ export function ReportsScreen() {
             <Text style={styles.exportText}>Xuất PDF (.pdf)</Text>
           </TouchableOpacity>
         </View>
+
+        {periodMode === 'month' ? (
+          <View style={[styles.exportRow, { marginTop: 8 }]}>
+            <TouchableOpacity
+              style={[styles.exportBtn, { backgroundColor: '#1D4ED8' }]}
+              onPress={handleExportDetailedExcel}
+              disabled={exporting}
+            >
+              <Ionicons name="calendar-outline" size={17} color="#FFFFFF" />
+              <Text style={styles.exportText}>Chi tiết ngày (Excel)</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.exportBtn, { backgroundColor: '#6D28D9' }]}
+              onPress={handleExportDetailedPdf}
+              disabled={exporting}
+            >
+              <Ionicons name="list-outline" size={17} color="#FFFFFF" />
+              <Text style={styles.exportText}>Chi tiết ngày (PDF)</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
       </View>
 
       {/* KPI Grid */}
@@ -327,33 +406,116 @@ export function ReportsScreen() {
           </Text>
         </View>
       ) : (
-        visibleSummaries.map((s) => (
-          <View key={s.employeeId} style={styles.empCard}>
-            <View style={styles.empHeader}>
-              <View>
-                <Text style={styles.empName}>
-                  {s.employeeCode} • {s.employeeName}
-                </Text>
-                <Text style={styles.empPos}>{s.position}</Text>
+        visibleSummaries.map((s) => {
+          const empRecs = recordsByEmp.get(s.employeeId) ?? [];
+          const isOpen = expandedEmpId === s.employeeId;
+          return (
+            <View key={s.employeeId} style={styles.empCard}>
+              <View style={styles.empHeader}>
+                <View>
+                  <Text style={styles.empName}>
+                    {s.employeeCode} • {s.employeeName}
+                  </Text>
+                  <Text style={styles.empPos}>{s.position}</Text>
+                </View>
+                <View style={styles.hoursPill}>
+                  <Text style={styles.hoursPillText}>
+                    {s.actualHours}h / {s.scheduledHours}h
+                  </Text>
+                </View>
               </View>
-              <View style={styles.hoursPill}>
-                <Text style={styles.hoursPillText}>
-                  {s.actualHours}h / {s.scheduledHours}h
+              <View style={styles.metricsRow}>
+                <Text style={styles.metricItem}>Ngày làm: {s.workingDays}</Text>
+                <Text style={styles.metricItem}>OFF: {s.offDays}</Text>
+                <Text style={styles.metricItem}>Số ca: {s.totalShifts}</Text>
+                <Text style={styles.metricItem}>Trễ: {s.lateCount}</Text>
+                <Text style={styles.metricItem}>Sớm: {s.earlyLeaveCount}</Text>
+                <Text style={[styles.metricItem, s.missingPunchCount > 0 && { color: COLORS.danger }]}>
+                  Thiếu: {s.missingPunchCount}
                 </Text>
               </View>
+
+              {periodMode === 'month' && empRecs.length > 0 ? (
+                <View style={{ marginTop: 10 }}>
+                  <TouchableOpacity
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingVertical: 7,
+                      paddingHorizontal: 10,
+                      borderRadius: 9,
+                      backgroundColor: COLORS.bg,
+                      borderWidth: 1,
+                      borderColor: COLORS.border,
+                    }}
+                    onPress={() => setExpandedEmpId(isOpen ? null : s.employeeId)}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.primary }}>
+                      {isOpen
+                        ? 'Ẩn chi tiết từng ngày làm'
+                        : `Xem chi tiết từng ngày làm (${empRecs.length} ca)`}
+                    </Text>
+                    <Ionicons
+                      name={isOpen ? 'chevron-up' : 'chevron-down'}
+                      size={16}
+                      color={COLORS.primary}
+                    />
+                  </TouchableOpacity>
+
+                  {isOpen ? (
+                    <View style={{ marginTop: 8, gap: 5 }}>
+                      {empRecs.map((r) => {
+                        const schedH = r.isOff
+                          ? 0
+                          : Math.round((r.scheduledMinutes / 60) * 100) / 100;
+                        const actualH = r.isOff
+                          ? 0
+                          : Math.round((r.actualMinutes / 60) * 100) / 100;
+                        return (
+                          <View
+                            key={r.id}
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              paddingVertical: 6,
+                              paddingHorizontal: 8,
+                              borderRadius: 8,
+                              backgroundColor: r.isOff ? COLORS.surfaceMuted : COLORS.bg,
+                              borderWidth: 1,
+                              borderColor: COLORS.border,
+                            }}
+                          >
+                            <View style={{ flex: 1 }}>
+                              <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.text }}>
+                                {formatDisplayDate(r.date)}
+                              </Text>
+                              <Text style={{ fontSize: 11.5, color: COLORS.textSecondary }}>
+                                {r.isOff
+                                  ? 'Nghỉ (OFF)'
+                                  : `Ca: ${r.scheduledStart} - ${r.scheduledEnd}`}
+                              </Text>
+                            </View>
+                            <Text
+                              style={{
+                                fontSize: 12,
+                                fontWeight: '800',
+                                color: r.isOff ? COLORS.textMuted : COLORS.primary,
+                              }}
+                            >
+                              {r.isOff ? '0h' : `${actualH}h / ${schedH}h`}
+                            </Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
             </View>
-            <View style={styles.metricsRow}>
-              <Text style={styles.metricItem}>Ngày làm: {s.workingDays}</Text>
-              <Text style={styles.metricItem}>OFF: {s.offDays}</Text>
-              <Text style={styles.metricItem}>Số ca: {s.totalShifts}</Text>
-              <Text style={styles.metricItem}>Trễ: {s.lateCount}</Text>
-              <Text style={styles.metricItem}>Sớm: {s.earlyLeaveCount}</Text>
-              <Text style={[styles.metricItem, s.missingPunchCount > 0 && { color: COLORS.danger }]}>
-                Thiếu: {s.missingPunchCount}
-              </Text>
-            </View>
-          </View>
-        ))
+          );
+        })
       )}
     </ScrollView>
   );
